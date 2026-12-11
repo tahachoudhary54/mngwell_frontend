@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowLeft, Check, Eye, EyeOff, Loader2 } from "lucide-react";
+import { apiFetch, setToken } from "@/lib/api";
 
 const HERO_IMAGE_URL = "/auth-workspace-bg.jpg";
 
@@ -35,6 +37,7 @@ function GoogleIcon() {
 }
 
 export default function SignupPage() {
+  const router = useRouter();
   const prefersReduced = useReducedMotion();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -106,10 +109,21 @@ export default function SignupPage() {
 
     setLoading(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      const data = await apiFetch("/api/auth/signup", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          email: trimmedEmail,
+          password,
+          acceptedTerms: true,
+        }),
+      });
+      setToken(data.token);
+      router.push("/dashboard");
+    } catch (err) {
       setStatusMessage({
-        type: "info",
-        text: "Registration service is not connected in this preview environment.",
+        type: "error",
+        text: err.message || "Could not create account. Please check your details and backend server.",
       });
     } finally {
       setLoading(false);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import Link from "next/link";
 import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
 import IconButton from "@mui/material/IconButton";
@@ -1371,7 +1372,7 @@ export function MngWellOrbitHero() {
               introReady ? "opacity-100" : "opacity-0"
             }`}
           >
-            Documents, assets, and responsibilities in one calm place.
+            Documents, things, and daily tasks in one calm place.
           </p>
 
           {/* Primary & Secondary MUI CTAs */}
@@ -1382,7 +1383,11 @@ export function MngWellOrbitHero() {
           >
             <Button
               variant="contained"
-              onClick={() => setViewMode("grid")}
+              onClick={() => {
+                document
+                  .getElementById("introducing-mngwell")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
               sx={{
                 height: 40,
                 px: 2.5,
@@ -1508,20 +1513,19 @@ export function MngWellOrbitHero() {
 
                 <div className="mt-6 flex flex-wrap items-center gap-3">
                   <Button
+                    component={Link}
+                    href="/documents"
                     variant="contained"
                     endIcon={
                       <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
                     }
-                    onClick={() => {
-                      setFocusedId(null);
-                      setViewMode("grid");
-                    }}
+                    onClick={() => setFocusedId(null)}
                     sx={{
                       height: 40,
                       px: 2.5,
                       fontWeight: 600,
                       backgroundColor: "#1557E8",
-                      "&:hover": { backgroundColor: "#071A42" },
+                      "&:hover": { backgroundColor: "#0F3A96" },
                     }}
                   >
                     Explore Documents

@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArrowLeft, Check, Eye, EyeOff, Loader2 } from "lucide-react";
+import { apiFetch, setToken } from "@/lib/api";
 
 const HERO_IMAGE_URL = "/auth-workspace-bg.jpg";
 
@@ -50,6 +52,7 @@ function GoogleIcon() {
 }
 
 export default function LoginPage() {
+  const router = useRouter();
   const prefersReduced = useReducedMotion();
   const [slideIdx, setSlideIdx] = useState(0);
   const [email, setEmail] = useState("");
@@ -104,10 +107,16 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      const data = await apiFetch("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: trimmedEmail, password }),
+      });
+      setToken(data.token);
+      router.push("/dashboard");
+    } catch (err) {
       setStatusMessage({
-        type: "info",
-        text: "Authentication service is not connected in this preview environment.",
+        type: "error",
+        text: err.message || "Could not sign in. Please check your credentials and backend server.",
       });
     } finally {
       setLoading(false);

@@ -7,7 +7,7 @@ const PRODUCT_LINKS = [
   { label: "Features", href: "/features" },
   { label: "How It Works", href: "/how-it-works" },
   { label: "AI Assistant", href: "/features#ai-assistant" },
-  { label: "Documents", href: "/features#document-management" },
+  { label: "Documents", href: "/documents" },
   { label: "Assets & Warranties", href: "/features#asset-management" },
 ];
 

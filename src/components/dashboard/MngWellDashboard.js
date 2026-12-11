@@ -1,0 +1,3367 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { motion } from "motion/react";
+import { apiFetch, clearToken, getToken } from "@/lib/api";
+import Button from "@mui/material/Button";
+import Paper from "@mui/material/Paper";
+import Chip from "@mui/material/Chip";
+import Drawer from "@mui/material/Drawer";
+import Dialog from "@mui/material/Dialog";
+import DialogTitle from "@mui/material/DialogTitle";
+import DialogContent from "@mui/material/DialogContent";
+import DialogActions from "@mui/material/DialogActions";
+import TextField from "@mui/material/TextField";
+import MenuItem from "@mui/material/MenuItem";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Alert from "@mui/material/Alert";
+import LinearProgress from "@mui/material/LinearProgress";
+import IconButton from "@mui/material/IconButton";
+import Divider from "@mui/material/Divider";
+import {
+  LayoutGrid,
+  FolderOpen,
+  Sparkles,
+  BellRing,
+  Compass,
+  CreditCard,
+  Search,
+  Plus,
+  Menu,
+  X,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  AlertTriangle,
+  Clock,
+  FileText,
+  UploadCloud,
+  ExternalLink,
+  ShieldCheck,
+  Archive,
+  RefreshCw,
+  Download,
+  Trash2,
+  Lock,
+  Users,
+  GitBranch,
+  MessageSquare,
+  Receipt,
+  ChevronRight,
+  Calendar as CalendarIcon,
+  Camera,
+  Pencil,
+} from "lucide-react";
+import {
+  PLANS_CONFIG,
+  REMINDER_DAY_OPTIONS,
+  INDIA_RENEWAL_GUIDES,
+  SAMPLE_FOLDERS,
+  createSampleDocuments,
+  TERMS_INFO,
+} from "@/lib/mngwellData";
+import { runDocumentOcr, DOCUMENT_TYPES, DOC_TYPE_FIELDS, calculateAgeFromDob } from "@/lib/documentOcr";
+
+const NAV_ITEMS = [
+  { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
+  { id: "documents", label: "Documents & Folders", icon: FolderOpen },
+  { id: "assistant", label: "Smart Helper", icon: Sparkles },
+  { id: "reminders", label: "Expiry & Reminders", icon: BellRing },
+  { id: "renewal", label: "Renewal Help", icon: Compass },
+  { id: "plans", label: "Plans & Invoices", icon: CreditCard },
+];
+
+function getExpiryGroup(expiryDate) {
+  if (!expiryDate) return "up-to-date";
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const exp = new Date(expiryDate);
+  exp.setHours(0, 0, 0, 0);
+  const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) return "expired";
+  if (diffDays <= 30) return "due-soon";
+  return "up-to-date";
+}
+
+function getDaysLeftLabel(expiryDate) {
+  if (!expiryDate) return "No expiry date";
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const exp = new Date(expiryDate);
+  exp.setHours(0, 0, 0, 0);
+  const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) return `Expired ${Math.abs(diffDays)}d ago`;
+  if (diffDays === 0) return "Expires today";
+  return `${diffDays}d left`;
+}
+
+function detectCrossDocMismatches(documents) {
+  const active = documents.filter((d) => d.status === "active");
+  if (active.length < 2) return [];
+
+  const mismatches = [];
+  const checkField = (fieldKey, label) => {
+    const entries = active
+      .filter((d) => d.extractedFields?.[fieldKey]?.trim())
+      .map((d) => ({
+        docId: d.id,
+        docTitle: d.title,
+        value: d.extractedFields[fieldKey].trim(),
+      }));
+    const uniqueValues = [...new Set(entries.map((e) => e.value.toLowerCase()))];
+    if (uniqueValues.length > 1) {
+      mismatches.push({
+        id: `mismatch-${fieldKey}`,
+        field: label,
+        entries,
+      });
+    }
+  };
+
+  checkField("fullName", "Name spelling");
+  checkField("address", "Address");
+  checkField("vehicleNumber", "Vehicle registration");
+  return mismatches;
+}
+
+export function MngWellDashboard() {
+  const [activeTab, setActiveTab] = useState("dashboard");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Authenticated account state (null = preview workspace)
+  const [authUser, setAuthUser] = useState(null);
+  const [adminInvoices, setAdminInvoices] = useState([]);
+
+  // Plan & Invoice state (Free default per Flow.md, preview session state)
+  const [planId, setPlanId] = useState("free");
+  const [invoices, setInvoices] = useState([]);
+
+  // Folders & Documents state (starts empty so empty states are helpful & honest)
+  const [folders, setFolders] = useState([]);
+  const [documents, setDocuments] = useState([]);
+  const [selectedFolderId, setSelectedFolderId] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [highlightedDocId, setHighlightedDocId] = useState(null);
+
+  // Upload & OCR Review state (unsaved until user clicks Save Paper)
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadStep, setUploadStep] = useState("pick"); // "pick" | "scanning" | "review"
+  const [uploadTitle, setUploadTitle] = useState("");
+  const [uploadType, setUploadType] = useState("");
+  const [uploadFolderId, setUploadFolderId] = useState("");
+  const [uploadExpiry, setUploadExpiry] = useState("");
+  const [uploadNameField, setUploadNameField] = useState("");
+  const [uploadAddressField, setUploadAddressField] = useState("");
+  const [uploadExtractedFields, setUploadExtractedFields] = useState({});
+  const [uploadExtraFields, setUploadExtraFields] = useState([]);
+  const [uploadCustomFields, setUploadCustomFields] = useState([]);
+  const [uploadHiddenFields, setUploadHiddenFields] = useState([]);
+  const [uploadPreviewUrl, setUploadPreviewUrl] = useState("");
+  const [uploadFile, setUploadFile] = useState(null);
+  const [uploadFieldStatus, setUploadFieldStatus] = useState({});
+  const [uploadScanning, setUploadScanning] = useState(false);
+  const [uploadSaving, setUploadSaving] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+
+  // New Folder state
+  const [newFolderName, setNewFolderName] = useState("");
+  const [newFolderScope, setNewFolderScope] = useState("personal");
+  const [folderError, setFolderError] = useState("");
+  const [renameFolderTarget, setRenameFolderTarget] = useState(null);
+  const [renameFolderName, setRenameFolderName] = useState("");
+  const [folderRenaming, setFolderRenaming] = useState(false);
+  const [renameFolderError, setRenameFolderError] = useState("");
+  const [deleteFolderTarget, setDeleteFolderTarget] = useState(null);
+  const [folderDeleting, setFolderDeleting] = useState(false);
+  const [expandedMismatches, setExpandedMismatches] = useState({});
+  const [detailDoc, setDetailDoc] = useState(null);
+  const [detailTitle, setDetailTitle] = useState("");
+  const [detailExpiry, setDetailExpiry] = useState("");
+  const [detailFields, setDetailFields] = useState({});
+  const [detailCustomFields, setDetailCustomFields] = useState([]);
+  const [detailHiddenFields, setDetailHiddenFields] = useState([]);
+  const [detailSaving, setDetailSaving] = useState(false);
+  const [detailError, setDetailError] = useState("");
+  const [documentDeleteTarget, setDocumentDeleteTarget] = useState(null);
+  const [documentDeleting, setDocumentDeleting] = useState(false);
+
+  // Renew & Archive state
+  const [renewDoc, setRenewDoc] = useState(null);
+  const [renewNewExpiry, setRenewNewExpiry] = useState("");
+  const [renewNewTitle, setRenewNewTitle] = useState("");
+
+  // Smart Helper Q&A state
+  const [question, setQuestion] = useState("");
+  const [chatHistory, setChatHistory] = useState([]);
+  const [chatSessions, setChatSessions] = useState([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
+  const [clearChatHistoryOpen, setClearChatHistoryOpen] = useState(false);
+  const chatScrollRef = useRef(null);
+
+  // Privacy dialog & feedback banner
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [banner, setBanner] = useState(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planNotice, setPlanNotice] = useState(null);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+
+    let cancelled = false;
+    async function loadAccountData() {
+      try {
+        const me = await apiFetch("/api/auth/me");
+        if (cancelled) return;
+        setAuthUser(me.user);
+        setPlanId(me.user.planId || "free");
+
+        const [foldersRes, docsRes, invRes] = await Promise.all([
+          apiFetch("/api/folders"),
+          apiFetch("/api/documents"),
+          apiFetch("/api/plans/invoices"),
+        ]);
+        if (cancelled) return;
+
+        setFolders(
+          (foldersRes.folders || []).map((f) => ({
+            id: f.id || String(f._id),
+            name: f.name,
+            scope: f.scope,
+          }))
+        );
+        setDocuments(
+          (docsRes.documents || []).map((d) => ({
+            ...d,
+            id: d.id || String(d._id),
+            folderId: String(d.folderId),
+            extractedConfidence: d.confirmed ? "Confirmed" : "Needs your check",
+            uploadedAt: (d.createdAt || d.uploadedAt || "").slice(0, 10),
+          }))
+        );
+        setInvoices(invRes.invoices || []);
+
+        if (me.user.role === "admin") {
+          const adminRes = await apiFetch("/api/plans/admin/invoices");
+          if (!cancelled) setAdminInvoices(adminRes.invoices || []);
+        }
+      } catch {
+        // Keep preview workspace usable if token expired or backend is offline
+      }
+    }
+    loadAccountData();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => () => {
+    if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
+  }, [uploadPreviewUrl]);
+
+  useEffect(() => {
+    if (activeTab !== "assistant" || !chatScrollRef.current) return;
+    chatScrollRef.current.scrollTo({
+      top: chatScrollRef.current.scrollHeight,
+      behavior: "smooth",
+    });
+  }, [activeTab, aiLoading, chatHistory]);
+
+  const handleSignOut = () => {
+    clearToken();
+    setAuthUser(null);
+    setAdminInvoices([]);
+    setFolders([]);
+    setDocuments([]);
+    setInvoices([]);
+    setPlanId("free");
+    setBanner({ type: "info", text: "Signed out." });
+  };
+
+  const currentPlan = PLANS_CONFIG[planId];
+  const activeDocs = useMemo(
+    () => documents.filter((d) => d.status === "active"),
+    [documents]
+  );
+  const archivedDocs = useMemo(
+    () => documents.filter((d) => d.status === "archived"),
+    [documents]
+  );
+
+  const expiredDocs = useMemo(
+    () => activeDocs.filter((d) => getExpiryGroup(d.expiryDate) === "expired"),
+    [activeDocs]
+  );
+  const dueSoonDocs = useMemo(
+    () => activeDocs.filter((d) => getExpiryGroup(d.expiryDate) === "due-soon"),
+    [activeDocs]
+  );
+  const upToDateDocs = useMemo(
+    () => activeDocs.filter((d) => getExpiryGroup(d.expiryDate) === "up-to-date"),
+    [activeDocs]
+  );
+  const unconfirmedDocs = useMemo(
+    () => activeDocs.filter((d) => !d.confirmed),
+    [activeDocs]
+  );
+  const mismatches = useMemo(
+    () => detectCrossDocMismatches(documents),
+    [documents]
+  );
+
+  const filteredDocs = useMemo(() => {
+    return activeDocs.filter((doc) => {
+      const matchFolder =
+        selectedFolderId === "all" || doc.folderId === selectedFolderId;
+      const q = searchQuery.trim().toLowerCase();
+      const matchSearch =
+        !q ||
+        doc.title.toLowerCase().includes(q) ||
+        doc.docType.toLowerCase().includes(q) ||
+        (doc.extractedFields?.documentNumber || "").toLowerCase().includes(q);
+      return matchFolder && matchSearch;
+    });
+  }, [activeDocs, selectedFolderId, searchQuery]);
+
+  // Calendar values for current month
+  const calendarMeta = useMemo(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const monthLabel = now.toLocaleDateString("en-IN", {
+      month: "long",
+      year: "numeric",
+    });
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const expiryDays = new Set(
+      activeDocs
+        .filter((d) => {
+          if (!d.expiryDate) return false;
+          const dt = new Date(d.expiryDate);
+          return dt.getFullYear() === year && dt.getMonth() === month;
+        })
+        .map((d) => new Date(d.expiryDate).getDate())
+    );
+    return {
+      monthLabel,
+      firstDay,
+      daysInMonth,
+      todayDate: now.getDate(),
+      expiryDays,
+    };
+  }, [activeDocs]);
+
+  const jumpToDocument = (docId) => {
+    setHighlightedDocId(docId);
+    setActiveTab("documents");
+  };
+
+  const handleLoadSampleData = () => {
+    setFolders(SAMPLE_FOLDERS);
+    setDocuments(createSampleDocuments());
+    setSelectedFolderId("all");
+    setBanner({
+      type: "info",
+      text: "Sample records loaded for preview. You can edit, confirm dates, test mismatches, or clear all data anytime.",
+    });
+  };
+
+  const handleCreateFolder = async (e) => {
+    e.preventDefault();
+    setFolderError("");
+    const trimmed = newFolderName.trim();
+    if (!trimmed) {
+      setFolderError("Please enter a folder name.");
+      return;
+    }
+    if (newFolderScope === "family" && !currentPlan.familyFoldersAllowed) {
+      setFolderError(
+        "Family group folders are part of the Premium Plan. Switch to Personal folder or compare plans."
+      );
+      return;
+    }
+    if (currentPlan.folderCountLimit !== null && folders.length >= currentPlan.folderCountLimit) {
+      setFolderError(`Your ${currentPlan.name} allows up to ${currentPlan.folderCountLimit} folders. Remove one or upgrade your plan.`);
+      return;
+    }
+
+    if (authUser) {
+      try {
+        const res = await apiFetch("/api/folders", {
+          method: "POST",
+          body: JSON.stringify({ name: trimmed, scope: newFolderScope }),
+        });
+        const f = res.folder;
+        setFolders((prev) => [
+          ...prev,
+          { id: String(f._id || f.id), name: f.name, scope: f.scope },
+        ]);
+        setNewFolderName("");
+        setBanner({ type: "success", text: `Folder "${trimmed}" created.` });
+      } catch (err) {
+        setFolderError(err.message);
+      }
+      return;
+    }
+
+    const created = {
+      id: `f-${Date.now()}`,
+      name: trimmed,
+      scope: newFolderScope,
+    };
+    setFolders((prev) => [...prev, created]);
+    setNewFolderName("");
+    setBanner({ type: "success", text: `Folder "${trimmed}" created.` });
+  };
+
+  const handleDeleteFolder = async () => {
+    if (!deleteFolderTarget || folderDeleting) return;
+    setFolderDeleting(true);
+    try {
+      if (authUser) await apiFetch(`/api/folders/${deleteFolderTarget.id}`, { method: "DELETE" });
+      setFolders((prev) => prev.filter((folder) => folder.id !== deleteFolderTarget.id));
+      setDocuments((prev) => prev.filter((doc) => doc.folderId !== deleteFolderTarget.id));
+      if (selectedFolderId === deleteFolderTarget.id) setSelectedFolderId("all");
+      setBanner({ type: "success", text: `Folder "${deleteFolderTarget.name}" and its documents were removed.` });
+      setDeleteFolderTarget(null);
+    } catch (err) {
+      setBanner({ type: "error", text: err.message });
+    } finally {
+      setFolderDeleting(false);
+    }
+  };
+
+  const openRenameFolder = (folder) => {
+    setRenameFolderTarget(folder);
+    setRenameFolderName(folder?.name || "");
+    setRenameFolderError("");
+  };
+
+  const handleRenameFolder = async (e) => {
+    e.preventDefault();
+    if (!renameFolderTarget || folderRenaming) return;
+    const name = renameFolderName.trim();
+    if (!name) {
+      setRenameFolderError("Enter a folder name.");
+      return;
+    }
+    setFolderRenaming(true);
+    setRenameFolderError("");
+    try {
+      let renamed = { ...renameFolderTarget, name };
+      if (authUser) {
+        const result = await apiFetch(`/api/folders/${renameFolderTarget.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ name }),
+        });
+        renamed = { ...result.folder, id: String(result.folder._id || result.folder.id) };
+      }
+      setFolders((prev) => prev.map((folder) => folder.id === renameFolderTarget.id ? { ...folder, ...renamed, id: renameFolderTarget.id } : folder));
+      setBanner({ type: "success", text: `Folder renamed to "${name}".` });
+      setRenameFolderTarget(null);
+    } catch (err) {
+      setRenameFolderError(err.message || "Could not rename folder.");
+    } finally {
+      setFolderRenaming(false);
+    }
+  };
+
+  const openDocumentDetails = (doc) => {
+    setDetailDoc(doc);
+    setDetailTitle(doc.title || "");
+    setDetailExpiry(doc.expiryDate || "");
+    setDetailFields({ ...(doc.extractedFields || {}) });
+    setDetailCustomFields((doc.extractedFields?.customFields || []).map((field, index) => ({
+      id: `saved-${doc.id}-${index}`,
+      name: field.name || "",
+      value: field.value || "",
+      isNaming: false,
+    })));
+    setDetailHiddenFields([]);
+    setDetailError("");
+  };
+
+  const handleSaveDocumentDetails = async () => {
+    if (!detailDoc || detailSaving) return;
+    setDetailSaving(true);
+    setDetailError("");
+    if (!detailTitle.trim()) {
+      setDetailError("File name is required.");
+      setDetailSaving(false);
+      return;
+    }
+    const extractedFields = {
+      ...detailFields,
+      age: calculateAgeFromDob(detailFields.dateOfBirth) ?? undefined,
+      customFields: detailCustomFields
+        .filter((field) => field.name.trim())
+        .map(({ name, value }) => ({ name: name.trim(), value })),
+    };
+    try {
+      let updated = {
+        ...detailDoc,
+        title: detailTitle.trim() || detailDoc.title,
+        expiryDate: detailExpiry || null,
+        confirmed: detailExpiry ? true : detailDoc.confirmed,
+        extractedFields,
+      };
+      if (authUser) {
+        const result = await apiFetch(`/api/documents/${detailDoc.id}/confirm`, {
+          method: "PATCH",
+          body: JSON.stringify({ title: detailTitle.trim() || detailDoc.title, expiryDate: detailExpiry || null, extractedFields }),
+        });
+        updated = {
+          ...result.document,
+          id: String(result.document._id || result.document.id),
+          folderId: String(result.document.folderId),
+          extractedConfidence: result.document.confirmed ? "Confirmed" : "Needs your check",
+          uploadedAt: (result.document.createdAt || detailDoc.uploadedAt || "").slice(0, 10),
+        };
+      }
+      setDocuments((prev) => prev.map((doc) => doc.id === detailDoc.id ? updated : doc));
+      setDetailDoc(updated);
+      setBanner({ type: "success", text: `Details for "${updated.title}" saved.` });
+    } catch (err) {
+      setDetailError(err.message || "Could not save document details.");
+    } finally {
+      setDetailSaving(false);
+    }
+  };
+
+  const handleDeleteDocument = async () => {
+    if (!documentDeleteTarget || documentDeleting) return;
+    setDocumentDeleting(true);
+    try {
+      if (authUser) await apiFetch(`/api/documents/${documentDeleteTarget.id}`, { method: "DELETE" });
+      setDocuments((prev) => prev.filter((doc) => doc.id !== documentDeleteTarget.id));
+      setBanner({ type: "success", text: `"${documentDeleteTarget.title}" was deleted.` });
+      setDetailDoc(null);
+      setDocumentDeleteTarget(null);
+    } catch (err) {
+      setBanner({ type: "error", text: err.message || "Could not delete this document." });
+    } finally {
+      setDocumentDeleting(false);
+    }
+  };
+
+  const resetUploadState = () => {
+    if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
+    setUploadPreviewUrl("");
+    setUploadStep("pick");
+    setUploadFile(null);
+    setUploadTitle("");
+    setUploadType("");
+    setUploadFolderId("");
+    setUploadExpiry("");
+    setUploadNameField("");
+    setUploadAddressField("");
+    setUploadExtractedFields({});
+    setUploadExtraFields([]);
+    setUploadCustomFields([]);
+    setUploadHiddenFields([]);
+    setUploadFieldStatus({});
+    setUploadScanning(false);
+    setUploadSaving(false);
+    setUploadError("");
+  };
+
+  const handleOpenUpload = () => {
+    resetUploadState();
+    setUploadOpen(true);
+  };
+
+  const handleOpenUploadInFolder = (folderId) => {
+    resetUploadState();
+    setUploadFolderId(folderId);
+    setUploadOpen(true);
+  };
+
+  const handleCloseUpload = () => {
+    if (uploadSaving) return;
+    resetUploadState();
+    setUploadOpen(false);
+  };
+
+  const handleFileSelected = async (file) => {
+    if (!file) return;
+    if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
+    setUploadPreviewUrl(URL.createObjectURL(file));
+    setUploadError("");
+    setUploadFile(file);
+    setUploadStep("scanning");
+    setUploadScanning(true);
+
+    try {
+      const result = await runDocumentOcr(file);
+      const fields = result.fields || {};
+      const detectedType = result.docType || "";
+      setUploadTitle(result.title || "");
+      setUploadType(detectedType);
+      setUploadFolderId("");
+      setUploadExpiry(fields.expiryDate || "");
+      setUploadNameField(fields.fullName || "");
+      setUploadAddressField(fields.address || "");
+      setUploadExtractedFields(fields);
+      setUploadFieldStatus({
+        title: result.title ? "detected" : "missing",
+        docType: detectedType ? "uncertain" : "missing",
+        folderId: "missing",
+        expiryDate: fields.expiryDate ? "uncertain" : "missing",
+        fullName: fields.fullName ? "detected" : "missing",
+        dateOfBirth: fields.dateOfBirth ? "detected" : "missing",
+        age: fields.age != null ? "detected" : "missing",
+        address: fields.address ? "detected" : "missing",
+        documentNumber: fields.documentNumber ? "detected" : "missing",
+        vehicleNumber: fields.vehicleNumber ? "detected" : "missing",
+      });
+      setUploadStep("review");
+    } catch (err) {
+      setUploadError(err.message || "Could not read this file. Add details manually.");
+      setUploadStep("review");
+    } finally {
+      setUploadScanning(false);
+    }
+  };
+
+  const handleSaveUpload = async (e) => {
+    e.preventDefault();
+    setUploadError("");
+    if (!uploadTitle.trim()) {
+      setUploadError("Please enter a document name.");
+      return;
+    }
+    if (!uploadType) {
+      setUploadError("Please select a document type.");
+      return;
+    }
+    if (folders.length > 0 && !uploadFolderId) {
+      setUploadError("Please choose a folder for this document.");
+      return;
+    }
+
+    let targetFolderId = uploadFolderId;
+    if (!targetFolderId) {
+      if (folders.length === 0) {
+        if (authUser) {
+          try {
+            const fRes = await apiFetch("/api/folders", {
+              method: "POST",
+              body: JSON.stringify({ name: "Personal Records", scope: "personal" }),
+            });
+            const f = fRes.folder;
+            const createdFolder = { id: String(f._id || f.id), name: f.name, scope: f.scope };
+            setFolders([createdFolder]);
+            targetFolderId = createdFolder.id;
+          } catch (err) {
+            setUploadError(err.message);
+            return;
+          }
+        } else {
+          const defaultFolder = {
+            id: "f-personal",
+            name: "Personal Records",
+            scope: "personal",
+          };
+          setFolders([defaultFolder]);
+          targetFolderId = defaultFolder.id;
+        }
+      } else {
+        targetFolderId = folders[0].id;
+      }
+    }
+
+    const folderCount = activeDocs.filter(
+      (d) => d.folderId === targetFolderId
+    ).length;
+    if (
+      currentPlan.folderFileLimit !== null &&
+      folderCount >= currentPlan.folderFileLimit
+    ) {
+      setUploadError(
+        `This folder already has ${currentPlan.folderFileLimit} files (the Free Plan limit per folder). Pick another folder or view Plans.`
+      );
+      return;
+    }
+
+    if (authUser) {
+      setUploadSaving(true);
+      try {
+        const formData = new FormData();
+        formData.append("title", uploadTitle.trim());
+        formData.append("docType", uploadType);
+        formData.append("folderId", targetFolderId);
+        if (uploadExpiry && !uploadHiddenFields.includes("expiryDate")) formData.append("expiryDate", uploadExpiry);
+        if (uploadNameField.trim() && !uploadHiddenFields.includes("fullName")) {
+          formData.append("fullName", uploadNameField.trim());
+        }
+        if (uploadAddressField.trim() && !uploadHiddenFields.includes("address")) {
+          formData.append("address", uploadAddressField.trim());
+        }
+        if (uploadExtractedFields.vehicleNumber && !uploadHiddenFields.includes("vehicleNumber")) formData.append("vehicleNumber", uploadExtractedFields.vehicleNumber);
+        if (uploadExtractedFields.documentNumber && !uploadHiddenFields.includes("documentNumber")) formData.append("documentNumber", uploadExtractedFields.documentNumber);
+        if (uploadExtractedFields.dateOfBirth && !uploadHiddenFields.includes("dateOfBirth")) formData.append("dateOfBirth", uploadExtractedFields.dateOfBirth);
+        if (uploadExtractedFields.age != null && !uploadHiddenFields.includes("age")) formData.append("age", String(uploadExtractedFields.age));
+        formData.append("customFields", JSON.stringify(uploadCustomFields.filter((field) => field.name.trim()).map(({ name, value }) => ({ name, value }))));
+        if (uploadFile) {
+          formData.append("file", uploadFile);
+        }
+
+        const res = await apiFetch("/api/documents", {
+          method: "POST",
+          body: formData,
+        });
+        const d = res.document;
+        const savedDoc = {
+          ...d,
+          id: String(d._id || d.id),
+          folderId: String(d.folderId),
+          extractedConfidence: d.confirmed ? "Confirmed" : "Needs your check",
+          uploadedAt: (d.createdAt || new Date().toISOString()).slice(0, 10),
+        };
+        setDocuments((prev) => [savedDoc, ...prev]);
+        resetUploadState();
+        setUploadOpen(false);
+        setBanner({
+          type: "success",
+          text: `"${savedDoc.title}" saved${savedDoc.fileUrl ? " to Cloudinary" : ""}.`,
+        });
+      } catch (err) {
+        setUploadError(err.message);
+      } finally {
+        setUploadSaving(false);
+      }
+      return;
+    }
+
+    const newDoc = {
+      id: `doc-${Date.now()}`,
+      folderId: targetFolderId,
+      title: uploadTitle.trim(),
+      docType: uploadType,
+      expiryDate: uploadHiddenFields.includes("expiryDate") ? null : uploadExpiry || null,
+      confirmed: Boolean(uploadExpiry && !uploadHiddenFields.includes("expiryDate")),
+      extractedConfidence: uploadExpiry && !uploadHiddenFields.includes("expiryDate") ? "Confirmed" : "Needs your check",
+      extractedFields: {
+        fullName: uploadHiddenFields.includes("fullName") ? undefined : uploadNameField.trim() || undefined,
+        address: uploadHiddenFields.includes("address") ? undefined : uploadAddressField.trim() || undefined,
+        vehicleNumber: uploadHiddenFields.includes("vehicleNumber") ? undefined : uploadExtractedFields.vehicleNumber || undefined,
+        documentNumber: uploadHiddenFields.includes("documentNumber") ? undefined : uploadExtractedFields.documentNumber || undefined,
+        dateOfBirth: uploadHiddenFields.includes("dateOfBirth") ? undefined : uploadExtractedFields.dateOfBirth || undefined,
+        age: uploadHiddenFields.includes("age") ? undefined : uploadExtractedFields.age ?? undefined,
+        customFields: uploadCustomFields.filter((field) => field.name.trim()).map(({ name, value }) => ({ name, value })),
+        customFields: uploadCustomFields.filter((field) => field.name.trim()),
+      },
+      reminders: { days: [30, 7, 2], email: true, inApp: true, whatsapp: false },
+      status: "active",
+      guideId:
+        uploadType === "Passport"
+          ? "passport"
+          : uploadType === "Driving Licence"
+          ? "driving-licence"
+          : uploadType === "Insurance"
+          ? "vehicle-insurance"
+          : null,
+      uploadedAt: new Date().toISOString().slice(0, 10),
+    };
+
+    setDocuments((prev) => [newDoc, ...prev]);
+    resetUploadState();
+    setUploadOpen(false);
+    setBanner({
+      type: "success",
+      text: `"${newDoc.title}" saved. ${
+        newDoc.confirmed
+          ? "Expiry reminders are scheduled."
+          : "Please confirm its expiry date to schedule reminders."
+      }`,
+    });
+  };
+
+  const handleConfirmExpiry = async (docId, newDate) => {
+    if (authUser) {
+      try {
+        await apiFetch(`/api/documents/${docId}/confirm`, {
+          method: "PATCH",
+          body: JSON.stringify(newDate ? { expiryDate: newDate } : {}),
+        });
+      } catch (err) {
+        setBanner({ type: "error", text: err.message });
+        return;
+      }
+    }
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id === docId
+          ? {
+              ...d,
+              expiryDate: newDate || d.expiryDate,
+              confirmed: true,
+              extractedConfidence: "Confirmed",
+            }
+          : d
+      )
+    );
+    setBanner({
+      type: "success",
+      text: "Expiry date confirmed and reminders updated.",
+    });
+  };
+
+  const handleToggleReminderDay = async (docId, day) => {
+    const target = documents.find((d) => d.id === docId);
+    if (!target) return;
+    const exists = target.reminders.days.includes(day);
+    const nextDays = exists
+      ? target.reminders.days.filter((x) => x !== day)
+      : [...target.reminders.days, day].sort((a, b) => b - a);
+
+    if (authUser) {
+      try {
+        await apiFetch(`/api/documents/${docId}/reminders`, {
+          method: "PATCH",
+          body: JSON.stringify({ days: nextDays }),
+        });
+      } catch (err) {
+        setBanner({ type: "error", text: err.message });
+        return;
+      }
+    }
+
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id === docId
+          ? { ...d, reminders: { ...d.reminders, days: nextDays } }
+          : d
+      )
+    );
+  };
+
+  const handleToggleChannel = async (docId, channel) => {
+    if (channel === "whatsapp" && !currentPlan.whatsappAllowed) {
+      setBanner({
+        type: "warning",
+        text: "WhatsApp reminders require the Premium Plan. Email and in-website reminders are active on Free.",
+      });
+      return;
+    }
+    const target = documents.find((d) => d.id === docId);
+    if (!target) return;
+    const nextVal = !target.reminders[channel];
+
+    if (authUser) {
+      try {
+        await apiFetch(`/api/documents/${docId}/reminders`, {
+          method: "PATCH",
+          body: JSON.stringify({ [channel]: nextVal }),
+        });
+      } catch (err) {
+        setBanner({ type: "error", text: err.message });
+        return;
+      }
+    }
+
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id === docId
+          ? { ...d, reminders: { ...d.reminders, [channel]: nextVal } }
+          : d
+      )
+    );
+  };
+
+  const handleCompleteRenewal = async (e) => {
+    e.preventDefault();
+    if (!renewDoc) return;
+    if (!renewNewExpiry) {
+      setBanner({
+        type: "error",
+        text: "Please enter the new expiry date for your replacement document.",
+      });
+      return;
+    }
+
+    if (authUser) {
+      try {
+        const res = await apiFetch(`/api/documents/${renewDoc.id}/renew`, {
+          method: "POST",
+          body: JSON.stringify({
+            newTitle: renewNewTitle.trim() || `${renewDoc.title} (Renewed)`,
+            newExpiryDate: renewNewExpiry,
+          }),
+        });
+        const rep = res.renewedDocument;
+        setDocuments((prev) => [
+          {
+            ...rep,
+            id: String(rep._id || rep.id),
+            folderId: String(rep.folderId),
+            extractedConfidence: "Confirmed",
+            uploadedAt: (rep.createdAt || new Date().toISOString()).slice(0, 10),
+          },
+          ...prev.map((d) =>
+            d.id === renewDoc.id ? { ...d, status: "archived" } : d
+          ),
+        ]);
+        setRenewDoc(null);
+        setRenewNewExpiry("");
+        setRenewNewTitle("");
+        setBanner({
+          type: "success",
+          text: "Document marked renewed. New copy saved and old copy moved to Archive.",
+        });
+      } catch (err) {
+        setBanner({ type: "error", text: err.message });
+      }
+      return;
+    }
+
+    const replacement = {
+      ...renewDoc,
+      id: `doc-${Date.now()}`,
+      title: renewNewTitle.trim() || `${renewDoc.title} (Renewed)`,
+      expiryDate: renewNewExpiry,
+      confirmed: true,
+      extractedConfidence: "Confirmed",
+      uploadedAt: new Date().toISOString().slice(0, 10),
+    };
+    setDocuments((prev) => [
+      replacement,
+      ...prev.map((d) =>
+        d.id === renewDoc.id ? { ...d, status: "archived" } : d
+      ),
+    ]);
+    setRenewDoc(null);
+    setRenewNewExpiry("");
+    setRenewNewTitle("");
+    setBanner({
+      type: "success",
+      text: "Document marked renewed. New copy saved and old copy moved to Archive.",
+    });
+  };
+
+  const handleAskAssistant = (e) => {
+    e.preventDefault();
+    const q = question.trim();
+    if (!q) return;
+    setAiLoading(true);
+    setQuestion("");
+
+    window.setTimeout(() => {
+      const lower = q.toLowerCase();
+      if (activeDocs.length === 0) {
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `chat-${Date.now()}`,
+            q,
+            answer:
+              "You do not have any saved documents yet. Upload a document first so I can read its details and link you to the source file.",
+            sources: [],
+          },
+        ]);
+        setAiLoading(false);
+        return;
+      }
+
+      const matches = activeDocs.filter(
+        (d) =>
+          lower.includes(d.docType.toLowerCase()) ||
+          lower.includes(d.title.toLowerCase()) ||
+          d.title
+            .toLowerCase()
+            .split(" ")
+            .some((word) => word.length > 3 && lower.includes(word))
+      );
+
+      const sources = matches.length > 0 ? matches : activeDocs.slice(0, 2);
+      const summaryLines = sources.map((doc) => {
+        const exp = doc.expiryDate
+          ? `${doc.expiryDate} (${getDaysLeftLabel(doc.expiryDate)})`
+          : "No expiry date saved";
+        const checkNote = doc.confirmed
+          ? "Confirmed by you"
+          : "Needs your confirmation";
+        return `${doc.title}: ${exp} — ${checkNote}.`;
+      });
+
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `chat-${Date.now()}`,
+          q,
+          answer:
+            matches.length > 0
+              ? `Here is what I found in your saved records:\n${summaryLines.join(
+                  " "
+                )}`
+              : `I checked your folders and found these recent records:\n${summaryLines.join(
+                  " "
+                )}`,
+          sources,
+        },
+      ]);
+      setAiLoading(false);
+    }, 450);
+  };
+
+  const handleStartNewChat = () => {
+    if (aiLoading) return;
+    if (chatHistory.length > 0) {
+      setChatSessions((previous) => [
+        {
+          id: `session-${Date.now()}`,
+          title: chatHistory[0].q,
+          messages: chatHistory,
+        },
+        ...previous,
+      ]);
+    }
+    setChatHistory([]);
+    setQuestion("");
+  };
+
+  const handleOpenChatSession = (session) => {
+    if (session.id === "current") {
+      setChatHistoryOpen(false);
+      return;
+    }
+    setChatSessions((previous) => {
+      const remaining = previous.filter((item) => item.id !== session.id);
+      if (chatHistory.length > 0) {
+        remaining.unshift({
+          id: `session-${Date.now()}`,
+          title: chatHistory[0].q,
+          messages: chatHistory,
+        });
+      }
+      return remaining;
+    });
+    setChatHistory(session.messages);
+    setQuestion("");
+    setChatHistoryOpen(false);
+  };
+
+  const handleSelectPlan = async (targetPlan) => {
+    setPlanNotice(null);
+    setPlanLoading(true);
+    try {
+      if (authUser) {
+        const res = await apiFetch("/api/plans/select", {
+          method: "POST",
+          body: JSON.stringify({ planId: targetPlan }),
+        });
+        if (targetPlan === "free") {
+          setPlanId("free");
+          setPlanNotice({
+            type: "success",
+            text: "Switched to Free Plan.",
+          });
+        } else if (res.invoice) {
+          setInvoices((prev) => [res.invoice, ...prev]);
+          setPlanNotice({
+            type: "info",
+            text: "Premium Plan request recorded. Your invoice appears below and activates once payment is confirmed by admin.",
+          });
+        }
+      } else {
+        if (targetPlan === "premium") {
+          const newInvoice = {
+            id: `INV-${String(invoices.length + 1).padStart(4, "0")}`,
+            plan: "Premium Plan",
+            date: new Date().toISOString().slice(0, 10),
+            status: "Pending admin confirmation",
+            delivery: "Admin email invoice (not yet dispatched)",
+          };
+          setInvoices((prev) => [newInvoice, ...prev]);
+          setPlanNotice({
+            type: "info",
+            text: "Premium Plan request added below. Log in to save requests to your account.",
+          });
+        } else {
+          setPlanId("free");
+          setPlanNotice({
+            type: "success",
+            text: "Switched to Free Plan.",
+          });
+        }
+      }
+    } catch (err) {
+      setPlanNotice({
+        type: "error",
+        text: err.message || "Could not update plan.",
+      });
+    } finally {
+      setPlanLoading(false);
+    }
+  };
+
+  const handleExportRecords = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      plan: currentPlan.name,
+      termsAcceptedVersion: TERMS_INFO.version,
+      folders,
+      documents,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "mngwell-records-export.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    setBanner({
+      type: "success",
+      text: "Your records export has been downloaded.",
+    });
+  };
+
+  const handleDeleteAllRecords = () => {
+    setFolders([]);
+    setDocuments([]);
+    setChatHistory([]);
+    setPrivacyOpen(false);
+    setBanner({
+      type: "info",
+      text: "All session records have been cleared.",
+    });
+  };
+
+  const SidebarContent = (
+    <div className="flex h-full flex-col justify-between bg-[#061331] py-5 pl-5 pr-0 text-white">
+      <div>
+        {/* Brand */}
+        <div className="flex items-center justify-between pr-5">
+          <Link href="/" className="flex items-center gap-2.5">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#2868F5] bg-white p-1.5 shadow-sm">
+              <img
+                src="/logo.png"
+                alt="MngWell"
+                width={22}
+                height={18}
+                className="h-full w-auto object-contain"
+              />
+            </span>
+            <div>
+              <p className="text-sm font-bold leading-tight text-white">
+                MngWell
+              </p>
+              <p className="text-[11px] text-slate-400">{currentPlan.name}</p>
+            </div>
+          </Link>
+          <IconButton
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation"
+            sx={{ display: { lg: "none" }, color: "#94A3B8" }}
+          >
+            <X className="h-5 w-5" />
+          </IconButton>
+        </div>
+
+        {/* Navigation (Smooth Curved Notch Tab Style) */}
+        <nav aria-label="Workspace navigation" className="mt-9 space-y-2">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`relative flex w-full items-center gap-3 px-4 py-3 text-left text-sm transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2868F5] ${
+                  active
+                    ? "font-semibold text-[#071A42]"
+                    : "mr-4 w-[calc(100%-1rem)] rounded-full font-medium text-slate-300 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="sidebarActiveNotch"
+                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                    className="pointer-events-none absolute inset-0 rounded-l-full bg-[#F8F9FC]"
+                  >
+                    <svg
+                      viewBox="0 0 20 20"
+                      aria-hidden="true"
+                      className="absolute -top-5 right-0 hidden h-5 w-5 lg:block"
+                    >
+                      <path
+                        d="M20 0v20H0c11.046 0 20-8.954 20-20Z"
+                        fill="#F8F9FC"
+                      />
+                    </svg>
+                    <svg
+                      viewBox="0 0 20 20"
+                      aria-hidden="true"
+                      className="absolute -bottom-5 right-0 hidden h-5 w-5 lg:block"
+                    >
+                      <path
+                        d="M20 20V0H0c11.046 0 20 8.954 20 20Z"
+                        fill="#F8F9FC"
+                      />
+                    </svg>
+                  </motion.span>
+                )}
+                <Icon
+                  className={`relative z-10 h-4.5 w-4.5 shrink-0 transition-colors duration-200 ${
+                    active ? "text-[#1557E8]" : "text-slate-300"
+                  }`}
+                  strokeWidth={1.85}
+                />
+                <span className="relative z-10">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Bottom account & privacy */}
+      <div className="space-y-2 border-t border-white/10 pr-5 pt-4">
+        <button
+          type="button"
+          onClick={() => setPrivacyOpen(true)}
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+        >
+          <Lock className="h-4 w-4 text-[#8AB4FF]" />
+          Privacy &amp; Data Controls
+        </button>
+        {authUser ? (
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <span className="truncate">{authUser.email}</span>
+            <span className="text-[#8AB4FF]">Sign Out</span>
+          </button>
+        ) : (
+          <Link
+            href="/login"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#8AB4FF] transition-colors hover:bg-white/10 hover:text-white"
+          >
+            Log In to Save Records
+          </Link>
+        )}
+        <Link
+          href="/"
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Website
+        </Link>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#061331] text-[#171C28]">
+      <div className="flex min-h-screen">
+        {/* Desktop Sidebar */}
+        <aside className="hidden w-64 shrink-0 bg-[#061331] lg:block">
+          <div className="sticky top-0 h-screen">{SidebarContent}</div>
+        </aside>
+
+        {/* Mobile Drawer */}
+        <Drawer
+          open={mobileMenuOpen}
+          onClose={() => setMobileMenuOpen(false)}
+          slotProps={{
+            paper: { sx: { width: 272, backgroundColor: "#061331" } },
+          }}
+        >
+          {SidebarContent}
+        </Drawer>
+
+        {/* Main Workspace */}
+        <div className="flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:rounded-l-[28px] lg:overflow-x-clip">
+          {/* Top Bar */}
+          <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white px-4 py-3 sm:px-6 lg:rounded-tl-[28px] lg:px-8">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <IconButton
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open menu"
+                sx={{ display: { lg: "none" }, color: "#071A42" }}
+              >
+                <Menu className="h-5 w-5" />
+              </IconButton>
+
+              <div className="relative w-full max-w-md">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#747B89]" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    if (activeTab !== "documents" && e.target.value.trim()) {
+                      setActiveTab("documents");
+                    }
+                  }}
+                  placeholder="Search papers, folders, or policy numbers..."
+                  aria-label="Search documents"
+                  className="h-10 w-full rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] pl-10 pr-4 text-sm text-[#071A42] placeholder:text-[#747B89] focus:border-[#1557E8] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => setActiveTab("reminders")}
+                startIcon={<BellRing className="h-4 w-4 text-current" />}
+                sx={{
+                  borderColor: "#E7EAF0",
+                  color: "#071A42",
+                  borderRadius: 2.5,
+                  textTransform: "none",
+                  fontWeight: 600,
+                  px: 1.5,
+                  height: 38,
+                  "&&:hover, &&:focus-visible": {
+                    borderColor: "#9BB7F5",
+                    backgroundColor: "#EEF3FF",
+                    color: "#0D43BD",
+                  },
+                  "&&:hover .MuiButton-startIcon, &&:focus-visible .MuiButton-startIcon": {
+                    color: "#0D43BD",
+                  },
+                  "&&:hover::before, &&:hover::after, &&:focus-visible::before, &&:focus-visible::after": {
+                    backgroundColor: "transparent",
+                    opacity: 0,
+                    transform: "translate3d(0, 0, 0)",
+                  },
+                  "&:focus-visible": {
+                    outline: "2px solid #1557E8",
+                    outlineOffset: "2px",
+                  },
+                }}
+              >
+                <span className="tabular-nums">
+                  {expiredDocs.length + dueSoonDocs.length} Alerts
+                </span>
+              </Button>
+
+              {activeTab !== "documents" && <Button
+                variant="contained"
+                size="small"
+                disableElevation
+                onClick={handleOpenUpload}
+                startIcon={<Plus className="h-4 w-4" />}
+                sx={{
+                  backgroundColor: "#1557E8",
+                  color: "#FFFFFF",
+                  borderRadius: 2.5,
+                  textTransform: "none",
+                  fontWeight: 600,
+                  px: 2,
+                  height: 38,
+                  "&:hover": { backgroundColor: "#071A42" },
+                }}
+              >
+                Upload Paper
+              </Button>}
+            </div>
+          </header>
+
+          {/* Content Container */}
+          <main className="mx-auto w-full max-w-6xl flex-1 space-y-8 px-5 py-7 sm:px-8 lg:px-10 lg:py-8">
+            {/* Session / Action Banner */}
+            {banner && (
+              <Alert
+                severity={banner.type}
+                onClose={() => setBanner(null)}
+                sx={{ borderRadius: 2.5 }}
+              >
+                {banner.text}
+              </Alert>
+            )}
+
+            {/* ============================================================ */}
+            {/* TAB 1: DASHBOARD (CLEAN, SPACIOUS BENTO LAYOUT)              */}
+            {/* ============================================================ */}
+            {activeTab === "dashboard" && (
+              <div className="space-y-8">
+                {/* Greeting + 3 Quick Action Cards */}
+                <div className="grid grid-cols-1 items-center gap-7 lg:grid-cols-12">
+                  <div className="lg:col-span-5">
+                    <h1 className="text-2xl font-bold tracking-[-0.025em] text-[#071A42] sm:text-3xl">
+                      {authUser
+                        ? `Hi, ${authUser.name}!`
+                        : "Welcome to MngWell"}
+                    </h1>
+                    <p className="mt-2 text-sm leading-relaxed text-[#747B89]">
+                      Your papers, due dates, and reminders in one calm place.
+                    </p>
+
+                    {activeDocs.length === 0 && (
+                      <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                        <Button
+                          variant="contained"
+                          size="small"
+                          disableElevation
+                          onClick={handleOpenUpload}
+                          startIcon={<UploadCloud className="h-4 w-4" />}
+                          sx={{
+                            backgroundColor: "#1557E8",
+                            textTransform: "none",
+                            fontWeight: 600,
+                            borderRadius: 2,
+                            "&:hover": { backgroundColor: "#071A42" },
+                          }}
+                        >
+                          Upload First Paper
+                        </Button>
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          onClick={handleLoadSampleData}
+                          sx={{
+                            borderColor: "#E7EAF0",
+                            backgroundColor: "#FFFFFF",
+                            color: "#071A42",
+                            textTransform: "none",
+                            fontWeight: 600,
+                            borderRadius: 2,
+                          }}
+                        >
+                          Try sample records
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 3 Clean Quick Action Cards */}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:col-span-7">
+                    {[
+                      {
+                        icon: UploadCloud,
+                        title: "Upload Paper",
+                        action: handleOpenUpload,
+                      },
+                      {
+                        icon: FolderOpen,
+                        title: "My Folders",
+                        action: () => setActiveTab("documents"),
+                      },
+                      {
+                        icon: Sparkles,
+                        title: "Ask Helper",
+                        action: () => setActiveTab("assistant"),
+                      },
+                    ].map((card) => {
+                      const Icon = card.icon;
+                      return (
+                        <Paper
+                          key={card.title}
+                          component="button"
+                          type="button"
+                          elevation={0}
+                          onClick={card.action}
+                          sx={{
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            textAlign: "center",
+                            py: 3,
+                            px: 2,
+                            border: "1px solid #E7EAF0",
+                            borderRadius: 3,
+                            backgroundColor: "#FFFFFF",
+                            transition: "border-color 150ms ease, transform 150ms ease",
+                            "&:hover": {
+                              borderColor: "#1557E8",
+                              transform: "translateY(-2px)",
+                            },
+                          }}
+                        >
+                          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]">
+                            <Icon className="h-5 w-5" strokeWidth={1.75} />
+                          </span>
+                          <p className="mt-3 text-sm font-semibold text-[#071A42]">
+                            {card.title}
+                          </p>
+                        </Paper>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3-Column Bento Grid */}
+                <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
+                  {/* LEFT COLUMN: Single Clean Needs Attention Card */}
+                  <div className="lg:col-span-4">
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        border: "1px solid #E7EAF0",
+                        borderRadius: 3,
+                        backgroundColor: "#FFFFFF",
+                        p: 3,
+                        height: "100%",
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-base font-bold text-[#071A42]">
+                          Needs Attention
+                        </h2>
+                        <Button
+                          size="small"
+                          onClick={() => setActiveTab("reminders")}
+                          sx={{
+                            textTransform: "none",
+                            fontSize: "0.75rem",
+                            fontWeight: 600,
+                            color: "#1557E8",
+                          }}
+                        >
+                          See all
+                        </Button>
+                      </div>
+
+                      <div className="mt-4 space-y-3">
+                        {expiredDocs.length === 0 &&
+                        dueSoonDocs.length === 0 &&
+                        unconfirmedDocs.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-[#E7EAF0] bg-[#F8F9FC] p-5 text-center">
+                            <CheckCircle2 className="mx-auto h-6 w-6 text-[#1557E8]" />
+                            <p className="mt-2 text-xs font-semibold text-[#071A42]">
+                              You&apos;re all caught up
+                            </p>
+                            <p className="mt-1 text-xs text-[#747B89]">
+                              Upcoming due dates and checks will appear here.
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            {unconfirmedDocs.slice(0, 1).map((doc) => (
+                              <div
+                                key={`confirm-${doc.id}`}
+                                className="rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-3.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="truncate text-xs font-bold text-[#071A42]">
+                                    {doc.title}
+                                  </p>
+                                  <span className="text-[11px] font-semibold text-[#1557E8]">
+                                    Check date
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-xs text-[#747B89]">
+                                  Extracted: {doc.expiryDate || "Not set"}
+                                </p>
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  disableElevation
+                                  onClick={() => handleConfirmExpiry(doc.id)}
+                                  sx={{
+                                    mt: 1.5,
+                                    backgroundColor: "#1557E8",
+                                    textTransform: "none",
+                                    fontSize: "0.72rem",
+                                    fontWeight: 600,
+                                    borderRadius: 1.5,
+                                    "&:hover": { backgroundColor: "#071A42" },
+                                  }}
+                                >
+                                  Confirm Date
+                                </Button>
+                              </div>
+                            ))}
+
+                            {[...expiredDocs, ...dueSoonDocs]
+                              .slice(0, 2)
+                              .map((doc) => {
+                                const isExpired =
+                                  getExpiryGroup(doc.expiryDate) === "expired";
+                                return (
+                                  <button
+                                    key={doc.id}
+                                    type="button"
+                                    onClick={() => jumpToDocument(doc.id)}
+                                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] px-3.5 py-3 text-left transition-colors hover:border-[#1557E8]"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2.5">
+                                      <Clock
+                                        className={`h-4 w-4 shrink-0 ${
+                                          isExpired
+                                            ? "text-red-600"
+                                            : "text-[#1557E8]"
+                                        }`}
+                                      />
+                                      <span className="truncate text-xs font-semibold text-[#071A42]">
+                                        {doc.title}
+                                      </span>
+                                    </div>
+                                    <span
+                                      className={`shrink-0 text-xs font-semibold ${
+                                        isExpired
+                                          ? "text-red-600"
+                                          : "text-[#1557E8]"
+                                      }`}
+                                    >
+                                      {getDaysLeftLabel(doc.expiryDate)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+
+                            {mismatches.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("documents")}
+                                className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-3 text-left text-xs font-semibold text-amber-900"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <AlertTriangle className="h-4 w-4 text-amber-700" />
+                                  {mismatches.length} detail mismatch to review
+                                </span>
+                                <ChevronRight className="h-4 w-4" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </Paper>
+                  </div>
+
+                  {/* CENTER COLUMN: Clean Calendar Card */}
+                  <div className="lg:col-span-5">
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        border: "1px solid #E7EAF0",
+                        borderRadius: 3,
+                        backgroundColor: "#FFFFFF",
+                        p: 3,
+                        height: "100%",
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <CalendarIcon className="h-4.5 w-4.5 text-[#1557E8]" />
+                          <h2 className="text-base font-bold text-[#071A42]">
+                            {calendarMeta.monthLabel}
+                          </h2>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("renewal")}
+                          className="text-xs font-semibold text-[#1557E8] hover:underline"
+                        >
+                          Renewal Help
+                        </button>
+                      </div>
+
+                      {/* Mini Month Grid */}
+                      <div className="mt-4 grid grid-cols-7 gap-1.5 text-center text-[11px] font-medium text-[#747B89]">
+                        {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
+                          <div key={`${d}-${i}`} className="py-1">
+                            {d}
+                          </div>
+                        ))}
+                        {Array.from({ length: calendarMeta.firstDay }).map(
+                          (_, i) => (
+                            <div key={`empty-${i}`} />
+                          )
+                        )}
+                        {Array.from({ length: calendarMeta.daysInMonth }).map(
+                          (_, idx) => {
+                            const day = idx + 1;
+                            const isToday = day === calendarMeta.todayDate;
+                            const hasExpiry = calendarMeta.expiryDays.has(day);
+                            return (
+                              <div
+                                key={day}
+                                className={`flex h-8 items-center justify-center rounded-lg text-xs tabular-nums ${
+                                  isToday
+                                    ? "bg-[#071A42] font-bold text-white"
+                                    : hasExpiry
+                                    ? "bg-[#EEF3FF] font-bold text-[#1557E8]"
+                                    : "text-[#171C28]"
+                                }`}
+                              >
+                                {day}
+                              </div>
+                            );
+                          }
+                        )}
+                      </div>
+
+                      <div className="mt-5 flex items-center justify-between border-t border-[#E7EAF0] pt-4 text-xs">
+                        <span className="text-[#747B89]">
+                          <strong className="text-[#071A42] tabular-nums">
+                            {dueSoonDocs.length}
+                          </strong>{" "}
+                          due soon
+                        </span>
+                        <span className="text-[#747B89]">
+                          <strong className="text-[#071A42] tabular-nums">
+                            {upToDateDocs.length}
+                          </strong>{" "}
+                          up to date
+                        </span>
+                        <span className="text-[#747B89]">
+                          <strong className="text-[#071A42] tabular-nums">
+                            {expiredDocs.length}
+                          </strong>{" "}
+                          expired
+                        </span>
+                      </div>
+                    </Paper>
+                  </div>
+
+                  {/* RIGHT COLUMN: Simple Space Summary + Clean Go Premium Card */}
+                  <div className="space-y-6 lg:col-span-3">
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        border: "1px solid #E7EAF0",
+                        borderRadius: 3,
+                        backgroundColor: "#FFFFFF",
+                        p: 3,
+                      }}
+                    >
+                      <h2 className="text-base font-bold text-[#071A42]">
+                        Your Space
+                      </h2>
+                      <div className="mt-4 space-y-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[#747B89]">Folders</span>
+                          <span className="font-bold text-[#071A42] tabular-nums">
+                            {folders.length}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-[#747B89]">Saved papers</span>
+                          <span className="font-bold text-[#071A42] tabular-nums">
+                            {activeDocs.length}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-[#747B89]">Plan</span>
+                          <span className="font-semibold text-[#1557E8]">
+                            {currentPlan.name}
+                          </span>
+                        </div>
+                      </div>
+                    </Paper>
+
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        borderRadius: 3,
+                        backgroundColor: "#071A42",
+                        color: "#FFFFFF",
+                        p: 3,
+                      }}
+                    >
+                      <h2 className="text-lg font-bold text-white">
+                        Go Premium
+                      </h2>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                        Unlock family group folders and WhatsApp reminders.
+                      </p>
+                      <Button
+                        fullWidth
+                        variant="contained"
+                        disableElevation
+                        onClick={() => setActiveTab("plans")}
+                        endIcon={<ArrowRight className="h-4 w-4" />}
+                        sx={{
+                          mt: 2.5,
+                          backgroundColor: "#1557E8",
+                          color: "#FFFFFF",
+                          textTransform: "none",
+                          fontWeight: 600,
+                          borderRadius: 2,
+                          "&:hover": { backgroundColor: "#2868F5" },
+                        }}
+                      >
+                        See Plans
+                      </Button>
+                    </Paper>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================ */}
+            {/* TAB 2: DOCUMENTS & FOLDERS                                   */}
+            {/* ============================================================ */}
+            {activeTab === "documents" && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h1 className="text-2xl font-bold text-[#071A42]">
+                      Documents &amp; Folders
+                    </h1>
+                    <p className="text-sm text-[#747B89]">
+                      Organize your records into folders, confirm AI-extracted
+                      dates, and review any mismatches.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    {activeDocs.length === 0 && (
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={handleLoadSampleData}
+                        sx={{
+                          borderColor: "#E7EAF0",
+                          backgroundColor: "#FFFFFF",
+                          color: "#071A42",
+                          textTransform: "none",
+                          fontWeight: 600,
+                          borderRadius: 2,
+                        }}
+                      >
+                        Load sample records
+                      </Button>
+                    )}
+                    {selectedFolderId === "all" && <Button
+                      variant="contained"
+                      size="small"
+                      disableElevation
+                      disabled={selectedFolderId === "all" && currentPlan.folderCountLimit !== null && folders.length >= currentPlan.folderCountLimit}
+                      onClick={() => selectedFolderId === "all"
+                        ? document.getElementById("new-folder-name")?.focus()
+                        : handleOpenUploadInFolder(selectedFolderId)}
+                      startIcon={<Plus className="h-4 w-4" />}
+                      sx={{
+                        backgroundColor: "#1557E8",
+                        textTransform: "none",
+                        fontWeight: 600,
+                        borderRadius: 2,
+                      }}
+                    >
+                      New Folder
+                    </Button>}
+                  </div>
+                </div>
+
+                <div className="space-y-5">
+                  {selectedFolderId === "all" ? (
+                    <>
+                      <section className="space-y-4">
+                        <div className="flex flex-wrap items-end justify-between gap-2">
+                          <div><h2 className="text-lg font-bold text-[#071A42]">Your folders</h2><p className="text-sm text-[#747B89]">Open a folder to view and add its documents.</p></div>
+                          <p className="text-xs font-medium text-[#747B89]">{currentPlan.folderCountLimit == null ? `${folders.length} folders` : `${folders.length} of ${currentPlan.folderCountLimit} folders`}</p>
+                        </div>
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                          {folders.map((folder) => {
+                            return <Paper key={folder.id} elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 1.5, backgroundColor: "#FFFFFF" }}>
+                              <div className="flex items-center justify-between gap-1">
+                                <button type="button" onClick={() => setSelectedFolderId(folder.id)} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-[#F8F9FC]">
+                                  <span className="rounded-xl bg-[#EEF3FF] p-3 text-[#1557E8]"><FolderOpen className="h-7 w-7" /></span>
+                                  <span className="min-w-0"><span className="block truncate font-bold text-[#071A42]">{folder.name}</span><span className="mt-1 block text-xs text-[#747B89]">{folder.scope === "family" ? "Family folder" : "Personal folder"}</span></span>
+                                </button>
+                                <IconButton aria-label={`Rename ${folder.name}`} title="Rename folder" onClick={() => openRenameFolder(folder)} size="small"><Pencil className="h-4 w-4" /></IconButton>
+                                <IconButton aria-label={`Remove ${folder.name}`} onClick={() => setDeleteFolderTarget(folder)} size="small"><Trash2 className="h-4 w-4" /></IconButton>
+                              </div>
+                            </Paper>;
+                          })}
+                          {currentPlan.folderCountLimit == null || folders.length < currentPlan.folderCountLimit ? (
+                            <Paper elevation={0} sx={{ border: "1px dashed #B8C9EA", borderRadius: 3, p: 2.5, backgroundColor: "#F8FAFF" }}>
+                              <h3 className="font-bold text-[#071A42]">Add a folder</h3><p className="mt-1 text-xs text-[#747B89]">Choose a name that helps you find your documents.</p>
+                              <form onSubmit={handleCreateFolder} className="mt-4 space-y-3">
+                                <TextField id="new-folder-name" size="small" fullWidth label="Folder name" placeholder="e.g. Home & Property" value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} />
+                                {currentPlan.familyFoldersAllowed && <TextField select size="small" fullWidth label="Folder type" value={newFolderScope} onChange={(e) => setNewFolderScope(e.target.value)}><MenuItem value="personal">Personal folder</MenuItem><MenuItem value="family">Family group folder</MenuItem></TextField>}
+                                {folderError && <Alert severity="warning" sx={{ fontSize: "0.75rem" }}>{folderError}</Alert>}
+                                <Button type="submit" fullWidth variant="contained" disableElevation startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none", borderRadius: 2 }}>Create folder</Button>
+                              </form>
+                              {currentPlan.folderCountLimit !== null && <p className="mt-3 text-xs text-[#747B89]">Free plan includes {currentPlan.folderCountLimit} folders.</p>}
+                            </Paper>
+                          ) : <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2.5, backgroundColor: "#F8F9FC" }}><h3 className="font-bold text-[#071A42]">Folder limit reached</h3><p className="mt-1 text-xs leading-relaxed text-[#747B89]">Remove a folder to make room, or upgrade your plan for more folders.</p></Paper>}
+                        </div>
+                        {folders.length === 0 && <Paper elevation={0} sx={{ border: "1px dashed #D6E0F5", borderRadius: 3, p: 4, textAlign: "center", backgroundColor: "#FFFFFF" }}><FolderOpen className="mx-auto h-9 w-9 text-[#1557E8]" /><p className="mt-3 font-semibold text-[#071A42]">No folders yet</p><p className="mt-1 text-sm text-[#747B89]">Create your first folder to start organizing documents.</p></Paper>}
+                      </section>
+                      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+                      <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 3, backgroundColor: "#FFFFFF" }}>
+                        <h2 className="mb-4 text-sm font-bold text-[#071A42]">Your document summary</h2>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {[{ label: "Total documents", value: documents.length, icon: FileText }, { label: "Expired", value: activeDocs.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: activeDocs.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: archivedDocs.length, icon: RefreshCw }].map((stat) => <div key={stat.label} className="flex min-w-0 items-center justify-between gap-4 rounded-2xl border border-[#E7EAF0] bg-[#FBFCFE] px-4 py-3.5">
+                            <div className="min-w-0"><p className="truncate text-sm font-medium text-[#747B89]">{stat.label}</p><p className="mt-1 text-2xl font-bold leading-none text-[#071A42] tabular-nums">{stat.value}</p></div>
+                            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]"><stat.icon className="h-5 w-5" /></span>
+                          </div>)}
+                        </div>
+                      </Paper>
+                      {mismatches.length > 0 && <Paper elevation={0} sx={{ border: "1px solid #FDE68A", borderRadius: 3, backgroundColor: "#FFFBEB", p: 2.5 }}>
+                        <div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" /><div className="min-w-0 flex-1 space-y-3">
+                          <div><h2 className="text-sm font-bold text-[#071A42]">Possible detail mismatches found across your files</h2><p className="mt-1 text-xs text-[#747B89]">Check these values against the source documents. MngWell never changes them automatically.</p></div>
+                          <div className="space-y-3">{mismatches.map((m) => { const expanded = Boolean(expandedMismatches[m.id]); const entries = expanded ? m.entries : m.entries.slice(0, 2); return <div key={m.id} className="rounded-xl border border-amber-200 bg-white p-3"><p className="text-xs font-bold text-[#071A42]">{m.field} differs</p><ul className="mt-2 space-y-2 text-xs">{entries.map((entry) => <li key={entry.docId} className="flex flex-col gap-0.5 border-t border-[#F1F3F7] pt-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"><button type="button" onClick={() => { setHighlightedDocId(entry.docId); const sourceDoc = documents.find((doc) => doc.id === entry.docId); if (sourceDoc) setSelectedFolderId(sourceDoc.folderId); }} className="text-left font-semibold text-[#1557E8] hover:underline">{entry.docTitle}</button><span className="break-words text-[#171C28]">{entry.value}</span></li>)}</ul>{m.entries.length > 2 && <Button size="small" onClick={() => setExpandedMismatches((prev) => ({ ...prev, [m.id]: !expanded }))} sx={{ mt: 1, px: 0, minWidth: 0, textTransform: "none" }}>{expanded ? "Show less" : `Show ${m.entries.length - 2} more`}</Button>}</div>; })}</div>
+                        </div></div>
+                      </Paper>}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {(() => { const folder = folders.find((item) => item.id === selectedFolderId); const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7EAF0] bg-white p-4 sm:p-5">
+                        <div className="flex min-w-0 items-center gap-3"><Button onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none" }}>Folders</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name || "Folder"}</h2><p className="text-xs text-[#747B89]">{folderDocs.length} documents stored</p></div></div>
+                        <div className="flex flex-wrap items-center gap-2"><Button variant="outlined" onClick={() => openRenameFolder(folder)} startIcon={<Pencil className="h-4 w-4" />} sx={{ textTransform: "none" }}>Rename</Button><Button variant="outlined" onClick={() => setDeleteFolderTarget(folder)} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>Remove folder</Button><Button variant="contained" onClick={() => handleOpenUploadInFolder(selectedFolderId)} startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>Add document</Button></div>
+                      </div>; })()}
+                      {(() => { const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); const active = folderDocs.filter((doc) => doc.status !== "archived"); const values = [{ label: "Files", value: folderDocs.length, icon: FileText }, { label: "Expired", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: folderDocs.filter((doc) => doc.status === "archived").length, icon: RefreshCw }]; return <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2, backgroundColor: "#FFFFFF" }}><div className="grid grid-cols-2 divide-x divide-y divide-[#E7EAF0] sm:grid-cols-4 sm:divide-y-0">{values.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 px-3 py-2"><div><p className="text-xs text-[#747B89]">{item.label}</p><p className="mt-0.5 text-xl font-bold text-[#071A42]">{item.value}</p></div><item.icon className="h-5 w-5 text-[#1557E8]" /></div>)}</div></Paper>; })()}
+                    </>
+                  )}
+                  {/* Documents List */}
+                  {selectedFolderId !== "all" && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                    {filteredDocs.length === 0 ? (
+                      <Paper
+                        className="col-span-full"
+                        elevation={0}
+                        sx={{
+                          border: "1px dashed #D6E0F5",
+                          borderRadius: 3,
+                          backgroundColor: "#FFFFFF",
+                          p: 5,
+                          textAlign: "center",
+                        }}
+                      >
+                        <FileText className="mx-auto h-10 w-10 text-[#1557E8]" />
+                        <h3 className="mt-3 text-base font-bold text-[#071A42]">
+                          {searchQuery
+                            ? "No matching papers found"
+                            : "No papers in this folder yet"}
+                        </h3>
+                        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#747B89]">
+                          Upload a passport, driving licence, insurance policy,
+                          or warranty card. MngWell will scan key dates for your
+                          review.
+                        </p>
+                      </Paper>
+                    ) : (
+                      filteredDocs.map((doc) => {
+                        const isPdf = doc.fileName?.toLowerCase().endsWith(".pdf");
+                        return <Paper key={doc.id} elevation={0} sx={{ border: highlightedDocId === doc.id ? "2px solid #1557E8" : "1px solid #E7EAF0", borderRadius: 2.5, backgroundColor: "#FFFFFF", p: 1.25, minWidth: 0 }}>
+                          <button type="button" onClick={() => openDocumentDetails(doc)} className="block w-full overflow-hidden rounded-lg border border-[#E7EAF0] bg-[#F8F9FC]" aria-label={`Preview ${doc.title}`}>
+                            {doc.fileUrl && !isPdf ? <img src={doc.fileUrl} alt={`Preview of ${doc.title}`} className="h-28 w-full object-cover" /> : <div className="flex h-28 items-center justify-center text-[#1557E8]"><FileText className="h-8 w-8" />{isPdf && <span className="ml-2 text-xs font-semibold">PDF</span>}</div>}
+                          </button>
+                          <button type="button" onClick={() => openDocumentDetails(doc)} className="mt-2 block w-full truncate text-left text-sm font-semibold text-[#071A42]" title={doc.title}>{doc.title}</button>
+                          <p className="mt-0.5 truncate text-[11px] text-[#747B89]">{doc.docType}</p>
+                          <p className="mt-1 truncate text-[11px] font-medium text-[#536078]">{doc.expiryDate ? getDaysLeftLabel(doc.expiryDate) : "No expiry date"}</p>
+                          <div className="mt-2 flex items-center justify-between gap-1 border-t border-[#E7EAF0] pt-2">
+                            <Button size="small" onClick={() => openDocumentDetails(doc)} sx={{ minWidth: 0, px: 0.5, textTransform: "none", fontSize: "0.72rem" }}>View details</Button>
+                            <div className="flex items-center">
+                              <IconButton aria-label={`Rename ${doc.title}`} title="Rename file" onClick={() => openDocumentDetails(doc)} size="small"><Pencil className="h-4 w-4" /></IconButton>
+                              <IconButton aria-label={`Remove ${doc.title}`} title="Remove file" onClick={() => setDocumentDeleteTarget(doc)} size="small"><Trash2 className="h-4 w-4 text-red-600" /></IconButton>
+                              {!doc.confirmed && <IconButton aria-label={`Confirm expiry for ${doc.title}`} title="Confirm date" onClick={() => handleConfirmExpiry(doc.id)} size="small"><CheckCircle2 className="h-4 w-4 text-[#1557E8]" /></IconButton>}
+                              <IconButton aria-label={`Mark ${doc.title} renewed`} title="Mark renewed" onClick={() => { setRenewDoc(doc); setRenewNewTitle(`${doc.title} (Renewed)`); }} size="small"><RefreshCw className="h-4 w-4" /></IconButton>
+                            </div>
+                          </div>
+                        </Paper>;
+                      })
+                    )}
+
+                    {/* Archived Documents */}
+                    {archivedDocs.filter((doc) => doc.folderId === selectedFolderId).length > 0 && (
+                      <Paper
+                        className="col-span-full"
+                        elevation={0}
+                        sx={{
+                          border: "1px solid #E7EAF0",
+                          borderRadius: 3,
+                          backgroundColor: "#FFFFFF",
+                          p: 2.5,
+                        }}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Archive className="h-4.5 w-4.5 text-[#747B89]" />
+                          <h3 className="text-sm font-bold text-[#071A42]">
+                            Archived Old Copies ({archivedDocs.filter((doc) => doc.folderId === selectedFolderId).length})
+                          </h3>
+                        </div>
+                        <div className="mt-3 space-y-2">
+                          {archivedDocs.filter((doc) => doc.folderId === selectedFolderId).map((arch) => (
+                            <div
+                              key={arch.id}
+                              className="flex items-center justify-between rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] px-3.5 py-2 text-xs text-[#747B89]"
+                            >
+                              <span className="font-medium text-[#071A42]">
+                                {arch.title}
+                              </span>
+                              <span>Archived after renewal</span>
+                            </div>
+                          ))}
+                        </div>
+                      </Paper>
+                    )}
+                  </div>}
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================ */}
+            {/* TAB 3: SMART HELPER (EXPLAINS AI + SOURCE LINKS)             */}
+            {/* ============================================================ */}
+            {activeTab === "assistant" && (
+              <div className="mx-auto max-w-4xl space-y-5">
+                <div className="flex flex-col gap-4 border-b border-[#E7EAF0] pb-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h1 className="text-2xl font-bold text-[#071A42]">
+                      Smart Helper
+                    </h1>
+                    <p className="text-sm text-[#747B89]">
+                      Ask questions across all your own folders. Every answer
+                      explains what MngWell found and links back to the source
+                      document.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <Button
+                      variant="contained"
+                      size="small"
+                      startIcon={<Plus className="h-4 w-4" />}
+                      onClick={handleStartNewChat}
+                      disabled={aiLoading}
+                      sx={{ backgroundColor: "#1557E8", borderRadius: 2, textTransform: "none", fontWeight: 600, "&:hover": { backgroundColor: "#0D43BD" } }}
+                    >
+                      New chat
+                    </Button>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      startIcon={<Clock className="h-4 w-4" />}
+                      onClick={() => setChatHistoryOpen(true)}
+                      sx={{ borderColor: "#DCE2EC", color: "#071A42", borderRadius: 2, textTransform: "none", fontWeight: 600, "&:hover": { borderColor: "#9BB7F5", backgroundColor: "#EEF3FF" } }}
+                    >
+                      History{chatHistory.length || chatSessions.length ? ` (${chatSessions.length + (chatHistory.length ? 1 : 0)})` : ""}
+                    </Button>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      startIcon={<Trash2 className="h-4 w-4" />}
+                      onClick={() => setClearChatHistoryOpen(true)}
+                      disabled={chatHistory.length === 0 && chatSessions.length === 0}
+                      sx={{ borderColor: "#F0D2D0", color: "#B42318", borderRadius: 2, textTransform: "none", fontWeight: 600, "&:hover": { borderColor: "#E5A6A2", backgroundColor: "#FEF3F2" }, "&.Mui-disabled": { color: "#A0A6B1", borderColor: "#E7EAF0" } }}
+                    >
+                      Clear history
+                    </Button>
+                  </div>
+                </div>
+
+                <Dialog open={chatHistoryOpen} onClose={() => setChatHistoryOpen(false)} fullWidth maxWidth="sm">
+                  <DialogTitle sx={{ borderBottom: "1px solid #EEF0F4", pb: 2.25 }}>
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]"><Clock className="h-5 w-5" /></span>
+                      <span>
+                        <span className="block text-lg font-bold text-[#071A42]">Chat history</span>
+                        <span className="mt-0.5 block text-xs font-normal text-[#747B89]">Open a saved conversation to continue it.</span>
+                      </span>
+                    </div>
+                  </DialogTitle>
+                  <DialogContent dividers sx={{ backgroundColor: "#FCFCFD", p: { xs: 2, sm: 2.5 } }}>
+                    {chatHistory.length === 0 && chatSessions.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <Clock className="mx-auto h-8 w-8 text-[#98A2B3]" />
+                        <p className="mt-2 text-sm font-semibold text-[#071A42]">No chats yet</p>
+                        <p className="mt-1 text-xs text-[#747B89]">Start a chat and use New chat to save it here.</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {[
+                          ...(chatHistory.length ? [{ id: "current", title: chatHistory[0]?.q, messages: chatHistory }] : []),
+                          ...chatSessions,
+                        ].map((session) => (
+                          <button
+                            key={session.id}
+                            type="button"
+                            onClick={() => handleOpenChatSession(session)}
+                            className="block w-full rounded-xl border border-[#E7EAF0] bg-white p-3.5 text-left transition hover:border-[#9BB7F5] hover:bg-[#F8FAFF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1557E8] sm:p-4"
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F3F5F9] text-[#526078]"><MessageSquare className="h-4 w-4" /></span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="truncate text-sm font-semibold text-[#071A42]">{session.title || session.messages[0]?.q || "Untitled chat"}</p>
+                                  {session.id === "current" && <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10px] font-semibold text-[#1557E8]">Current</span>}
+                                </div>
+                                <p className="mt-1 line-clamp-1 whitespace-pre-line text-xs leading-5 text-[#667085]">{session.messages.at(-1)?.answer}</p>
+                                <p className="mt-1.5 text-[11px] font-medium text-[#8A93A3]">{session.messages.length} exchange{session.messages.length === 1 ? "" : "s"}</p>
+                              </div>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-[#98A2B3]" />
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </DialogContent>
+                  <DialogActions sx={{ borderTop: "1px solid #EEF0F4", p: 2 }}>
+                    <Button onClick={() => setChatHistoryOpen(false)} variant="outlined" sx={{ borderColor: "#DCE2EC", color: "#344054", textTransform: "none", fontWeight: 600 }}>Close</Button>
+                  </DialogActions>
+                </Dialog>
+
+                <Dialog open={clearChatHistoryOpen} onClose={() => setClearChatHistoryOpen(false)} fullWidth maxWidth="xs">
+                  <DialogTitle sx={{ color: "#071A42", fontWeight: 700 }}>Clear chat history?</DialogTitle>
+                  <DialogContent>
+                    <p className="text-sm leading-6 text-[#596273]">This removes all questions and answers from this session.</p>
+                  </DialogContent>
+                  <DialogActions sx={{ p: 2 }}>
+                    <Button onClick={() => setClearChatHistoryOpen(false)} sx={{ textTransform: "none" }}>Cancel</Button>
+                    <Button
+                      color="error"
+                      variant="contained"
+                      onClick={() => {
+                        setChatHistory([]);
+                        setChatSessions([]);
+                        setQuestion("");
+                        setClearChatHistoryOpen(false);
+                        setChatHistoryOpen(false);
+                      }}
+                      sx={{ textTransform: "none", fontWeight: 600 }}
+                    >
+                      Clear history
+                    </Button>
+                  </DialogActions>
+                </Dialog>
+
+                <Paper
+                  elevation={0}
+                  sx={{
+                    border: "1px solid #E7EAF0",
+                    borderRadius: 3,
+                    backgroundColor: "#FFFFFF",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div className="flex flex-col">
+                    <div ref={chatScrollRef} className={chatHistory.length ? "max-h-[min(58vh,640px)] space-y-5 overflow-y-auto p-5 sm:p-6" : "p-5 sm:p-6"}>
+                    {chatHistory.length === 0 ? (
+                      <div className="rounded-2xl bg-gradient-to-br from-[#F5F8FF] to-[#FAFBFD] p-5 sm:p-6">
+                        <div className="flex items-start gap-3">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#1557E8] shadow-sm">
+                            <Sparkles className="h-5 w-5" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#071A42]">
+                              What would you like to know?
+                            </p>
+                            <p className="mt-1 text-xs leading-relaxed text-[#747B89]">
+                              Ask a question about your saved documents. Answers include links to their source files.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          {["When does my passport expire?", "What documents expire soon?", "Check my car insurance expiry"].map((suggestion) => (
+                            <button
+                              key={suggestion}
+                              type="button"
+                              onClick={() => setQuestion(suggestion)}
+                              className="rounded-full border border-[#D6E0F5] bg-white px-3 py-2 text-left text-xs font-medium text-[#25416F] transition hover:border-[#1557E8] hover:bg-[#EEF3FF]"
+                            >
+                              {suggestion}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      chatHistory.map((item) => (
+                        <div key={item.id} className="space-y-3.5">
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setChatHistory((previous) => previous.filter((entry) => entry.id !== item.id))}
+                              aria-label="Delete this question and answer"
+                              title="Delete this chat"
+                              className="mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center self-end rounded-full text-[#98A2B3] transition hover:bg-[#FEF3F2] hover:text-[#B42318] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1557E8]"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                            <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#071A42] px-4 py-3 text-sm leading-relaxed text-white shadow-sm sm:px-5">
+                              {item.q}
+                            </div>
+                          </div>
+                          <div className="mr-auto max-w-[96%] rounded-2xl border border-[#E7EAF0] bg-white p-4 shadow-[0_2px_10px_rgba(7,26,66,0.04)] sm:p-5">
+                            <div className="flex items-center gap-2 border-b border-[#EEF0F4] pb-3">
+                              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#1557E8]">
+                                <Sparkles className="h-4 w-4" />
+                              </span>
+                              <p className="text-sm font-bold text-[#071A42]">
+                                MngWell Smart Helper
+                              </p>
+                            </div>
+                            <p className="mt-3 whitespace-pre-line text-sm leading-7 text-[#303847]">
+                              {item.answer}
+                            </p>
+                            {item.sources.length > 0 && (
+                              <div className="mt-4 border-t border-[#E7EAF0] pt-3">
+                                <p className="mb-2 text-xs font-semibold text-[#667085]">Sources</p>
+                                <div className="flex flex-wrap gap-2">
+                                {item.sources.map((src) => (
+                                  <button
+                                    key={src.id}
+                                    type="button"
+                                    onClick={() => jumpToDocument(src.id)}
+                                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#D6E0F5] bg-[#F8FAFF] px-3 py-2 text-left text-xs font-semibold leading-5 text-[#1557E8] transition hover:border-[#9BB7F5] hover:bg-[#EEF3FF]"
+                                  >
+                                    <FileText className="h-3.5 w-3.5" />
+                                    {src.title}
+                                  </button>
+                                ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+
+                    </div>
+
+                    {aiLoading && <LinearProgress sx={{ mx: 3, borderRadius: 1 }} />}
+
+                    <form
+                      onSubmit={handleAskAssistant}
+                      className="flex flex-col gap-3 border-t border-[#E7EAF0] bg-[#FAFBFD] p-4 sm:flex-row sm:items-center sm:p-5"
+                    >
+                      <TextField
+                        fullWidth
+                        size="medium"
+                        value={question}
+                        onChange={(e) => setQuestion(e.target.value)}
+                        placeholder="Ask a question about your documents..."
+                        sx={{
+                          "& .MuiOutlinedInput-root": {
+                            minHeight: 50,
+                            borderRadius: 2.5,
+                            backgroundColor: "#FFFFFF",
+                            fontSize: "0.9rem",
+                            "& fieldset": { borderColor: "#DCE2EC" },
+                            "&:hover fieldset": { borderColor: "#A7B5CC" },
+                            "&.Mui-focused fieldset": { borderColor: "#1557E8", borderWidth: 1.5 },
+                          },
+                        }}
+                      />
+                      <Button
+                        type="submit"
+                        variant="contained"
+                        disableElevation
+                        disabled={aiLoading}
+                        sx={{
+                          backgroundColor: "#1557E8",
+                          textTransform: "none",
+                          fontWeight: 600,
+                          px: 3,
+                          minWidth: 112,
+                          minHeight: 50,
+                          borderRadius: 2.5,
+                          "&:hover": { backgroundColor: "#071A42" },
+                        }}
+                      >
+                        Ask
+                      </Button>
+                    </form>
+                  </div>
+                </Paper>
+              </div>
+            )}
+
+            {/* ============================================================ */}
+            {/* TAB 4: EXPIRY & REMINDERS (30/7/2 DAYS + CHANNELS)           */}
+            {/* ============================================================ */}
+            {activeTab === "reminders" && (
+              <div className="mx-auto w-full max-w-none space-y-4">
+                <div className="border-b border-[#E7EAF0] pb-4">
+                  <h1 className="text-2xl font-bold text-[#071A42]">
+                    Expiry &amp; Reminders
+                  </h1>
+                  <p className="text-sm text-[#747B89]">
+                    Choose 30-day, 7-day, or 2-day alerts before expiry. Email
+                    and website alerts are included on Free; WhatsApp alerts are
+                    available on Premium.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#B42318]"><AlertTriangle className="h-4 w-4" />Expired — renew now</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#A15C00]"><Clock className="h-4 w-4" />Expiring soon — plan renewal</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#667085]"><CheckCircle2 className="h-4 w-4" />No expiry date / up to date</span>
+                  </div>
+                </div>
+
+                {activeDocs.length === 0 ? (
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      border: "1px dashed #D6E0F5",
+                      borderRadius: 3,
+                      backgroundColor: "#FFFFFF",
+                      p: 5,
+                      textAlign: "center",
+                    }}
+                  >
+                    <BellRing className="mx-auto h-10 w-10 text-[#1557E8]" />
+                    <h2 className="mt-3 text-base font-bold text-[#071A42]">
+                      No expiry reminders scheduled yet
+                    </h2>
+                    <p className="mt-1 text-xs text-[#747B89]">
+                      Upload a paper with an expiry date to customize your
+                      30-day, 7-day, and 2-day reminder settings.
+                    </p>
+                    <Button
+                      variant="contained"
+                      size="small"
+                      disableElevation
+                      onClick={handleOpenUpload}
+                      sx={{
+                        mt: 2.5,
+                        backgroundColor: "#1557E8",
+                        textTransform: "none",
+                        fontWeight: 600,
+                        borderRadius: 2,
+                      }}
+                    >
+                      Upload Paper
+                    </Button>
+                  </Paper>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                    {activeDocs.map((doc) => {
+                      const expiryGroup = getExpiryGroup(doc.expiryDate);
+                      const statusConfig = expiryGroup === "expired"
+                        ? { label: "Expired · renew", icon: AlertTriangle, color: "#B42318", background: "#FEF3F2" }
+                        : expiryGroup === "due-soon"
+                        ? { label: "Expiring soon", icon: Clock, color: "#A15C00", background: "#FFF7E8" }
+                        : { label: doc.expiryDate ? "Up to date" : "No expiry date", icon: CheckCircle2, color: "#475467", background: "#F2F4F7" };
+                      const StatusIcon = statusConfig.icon;
+                      return (
+                      <Paper
+                        key={doc.id}
+                        elevation={0}
+                        sx={{
+                          border: "1px solid #E7EAF0",
+                          borderRadius: 2.5,
+                          backgroundColor: "#FFFFFF",
+                          p: 2,
+                        }}
+                      >
+                        <div className="min-w-0">
+                            <h2 className="truncate text-sm font-bold leading-5 text-[#071A42]" title={doc.title}>
+                              {doc.title}
+                            </h2>
+                            <p className="mt-1.5 truncate text-xs leading-5 text-[#747B89]" title={doc.expiryDate ? `Expiry: ${doc.expiryDate} · ${getDaysLeftLabel(doc.expiryDate)}` : "No expiry date"}>
+                              {doc.expiryDate ? `Expiry: ${doc.expiryDate} · ${getDaysLeftLabel(doc.expiryDate)}` : "No expiry date"}
+                            </p>
+                            <span className="mt-2.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-semibold leading-tight" style={{ color: statusConfig.color, backgroundColor: statusConfig.background }}>
+                              <StatusIcon className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{statusConfig.label}</span>
+                            </span>
+                          {!doc.confirmed && (
+                            <Button
+                              size="small"
+                              variant="contained"
+                              disableElevation
+                              onClick={() => handleConfirmExpiry(doc.id)}
+                              sx={{
+                                backgroundColor: "#1557E8",
+                                textTransform: "none",
+                                fontSize: "0.68rem",
+                                fontWeight: 600,
+                                mt: 1,
+                                px: 1,
+                                minWidth: 0,
+                              }}
+                            >
+                              Confirm date
+                            </Button>
+                          )}
+                        </div>
+
+                        <div className="mt-3.5 space-y-3">
+                          <div>
+                            <p className="text-xs font-bold leading-5 text-[#071A42]">
+                              Remind me
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {REMINDER_DAY_OPTIONS.map((opt) => {
+                                const selected = doc.reminders.days.includes(
+                                  opt.days
+                                );
+                                return (
+                                  <Chip
+                                    key={opt.days}
+                                    label={opt.label}
+                                    onClick={() =>
+                                      handleToggleReminderDay(doc.id, opt.days)
+                                    }
+                                    sx={{
+                                      fontWeight: 600,
+                                      fontSize: "0.65rem",
+                                      height: 28,
+                                      maxWidth: "100%",
+                                      "& .MuiChip-label": { px: 1, whiteSpace: "nowrap" },
+                                      backgroundColor: selected
+                                        ? "#1557E8"
+                                        : "#F8F9FC",
+                                      color: selected ? "#FFFFFF" : "#071A42",
+                                      border: selected
+                                        ? "1px solid #1557E8"
+                                        : "1px solid #D7DEEA",
+                                      cursor: "pointer",
+                                      transition: "background-color 140ms ease, border-color 140ms ease, color 140ms ease",
+                                      "&:hover": {
+                                        backgroundColor: selected
+                                          ? "#0D43BD"
+                                          : "#EAF0FF",
+                                        borderColor: selected
+                                          ? "#0D43BD"
+                                          : "#9BB7F5",
+                                        color: selected ? "#FFFFFF" : "#071A42",
+                                      },
+                                      "&:focus-visible": {
+                                        outline: "2px solid #1557E8",
+                                        outlineOffset: "2px",
+                                      },
+                                    }}
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="border-t border-[#F0F2F5] pt-2.5">
+                            <p className="text-xs font-bold leading-5 text-[#071A42]">
+                              Send via
+                            </p>
+                            <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0">
+                              <FormControlLabel
+                                control={
+                                  <Checkbox
+                                    size="small"
+                                    checked={doc.reminders.email}
+                                    onChange={() =>
+                                      handleToggleChannel(doc.id, "email")
+                                    }
+                                  />
+                                }
+                                  label={<span>Email</span>}
+                                  sx={{ m: 0, minHeight: 26, "& .MuiCheckbox-root": { p: 0.5 }, "& .MuiFormControlLabel-label": { fontSize: "0.68rem", lineHeight: 1.25 } }}
+                              />
+                              <FormControlLabel
+                                control={
+                                  <Checkbox
+                                    size="small"
+                                    checked={doc.reminders.inApp}
+                                    onChange={() =>
+                                      handleToggleChannel(doc.id, "inApp")
+                                    }
+                                  />
+                                }
+                                  label={<span>Website</span>}
+                                  sx={{ m: 0, minHeight: 26, "& .MuiCheckbox-root": { p: 0.5 }, "& .MuiFormControlLabel-label": { fontSize: "0.68rem", lineHeight: 1.25 } }}
+                              />
+                              <FormControlLabel
+                                control={
+                                  <Checkbox
+                                    size="small"
+                                    checked={doc.reminders.whatsapp}
+                                    onChange={() =>
+                                      handleToggleChannel(doc.id, "whatsapp")
+                                    }
+                                  />
+                                }
+                                  label={<span>WhatsApp{planId !== "premium" ? " · Premium" : ""}</span>}
+                                  sx={{ m: 0, minHeight: 26, "& .MuiCheckbox-root": { p: 0.5 }, "& .MuiFormControlLabel-label": { fontSize: "0.68rem", lineHeight: 1.25 } }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </Paper>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ============================================================ */}
+            {/* TAB 5: INDIA RENEWAL HELP                                    */}
+            {/* ============================================================ */}
+            {activeTab === "renewal" && (
+              <div className="space-y-6">
+                <div>
+                  <h1 className="text-2xl font-bold text-[#071A42]">
+                    Renewal Guidance (India)
+                  </h1>
+                  <p className="text-sm text-[#747B89]">
+                    Step-by-step checklists with links to official Indian
+                    government portals and visible update dates.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+                  {INDIA_RENEWAL_GUIDES.map((guide) => (
+                    <Paper
+                      key={guide.id}
+                      elevation={0}
+                      sx={{
+                        border: "1px solid #E7EAF0",
+                        borderRadius: 3,
+                        backgroundColor: "#FFFFFF",
+                        p: { xs: 2.25, sm: 2.75 },
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "flex-start",
+                      }}
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h2 className="text-base font-bold text-[#071A42]">
+                            {guide.title}
+                          </h2>
+                          <Chip
+                            label={`Updated ${guide.lastUpdated}`}
+                            size="small"
+                            sx={{
+                              backgroundColor: "#EEF3FF",
+                              color: "#1557E8",
+                              fontWeight: 600,
+                              fontSize: "0.7rem",
+                            }}
+                          />
+                        </div>
+                        <p className="mt-1 text-xs text-[#747B89]">
+                          Official source: {guide.authority}
+                        </p>
+
+                        <ol className="mt-4 space-y-3 text-sm leading-relaxed text-[#303847]">
+                          {guide.steps.map((step, idx) => (
+                            <li key={step} className="flex items-start gap-2.5">
+                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#EEF3FF] font-mono text-[11px] font-bold text-[#1557E8]">
+                                {idx + 1}
+                              </span>
+                              <span>{step}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+
+                      <div className="mt-5 border-t border-[#E7EAF0] pt-3.5">
+                        <a
+                          href={guide.officialUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1557E8] hover:underline"
+                        >
+                          Open official portal
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
+                    </Paper>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================ */}
+            {/* TAB 6: PLANS & INVOICES                                      */}
+            {/* ============================================================ */}
+            {activeTab === "plans" && (
+              <div className="mx-auto max-w-5xl space-y-5">
+                <div className="border-b border-[#E7EAF0] pb-4">
+                  <h1 className="text-2xl font-bold text-[#071A42]">
+                    Plans &amp; Invoices
+                  </h1>
+                  <p className="text-sm text-[#747B89]">
+                    Compare Free and Premium features and view your invoice
+                    delivery status.
+                  </p>
+                </div>
+
+                {planNotice && (
+                  <Alert
+                    severity={planNotice.type}
+                    onClose={() => setPlanNotice(null)}
+                    sx={{ borderRadius: 2.5 }}
+                  >
+                    {planNotice.text}
+                  </Alert>
+                )}
+
+                <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+                  {[PLANS_CONFIG.free, PLANS_CONFIG.premium].map((plan) => {
+                    const isActive = planId === plan.id;
+                    const isPremium = plan.id === "premium";
+                    const hasPendingPremium =
+                      isPremium &&
+                      !isActive &&
+                      invoices.some(
+                        (inv) =>
+                          (inv.planId === "premium" ||
+                            inv.plan === "Premium Plan") &&
+                          (inv.paymentStatus === "pending" ||
+                            inv.status === "Pending admin confirmation")
+                      );
+                    return (
+                      <Paper
+                        key={plan.id}
+                        elevation={0}
+                        sx={{
+                          border: isActive
+                            ? "2px solid #1557E8"
+                            : "1px solid #E7EAF0",
+                          borderRadius: 3,
+                          backgroundColor: isPremium ? "#071A42" : "#FFFFFF",
+                          color: isPremium ? "#FFFFFF" : "#071A42",
+                          p: { xs: 2.5, sm: 3 },
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={`text-xs font-bold uppercase tracking-wider ${
+                                isPremium ? "text-[#8AB4FF]" : "text-[#1557E8]"
+                              }`}
+                            >
+                              {plan.badge}
+                            </span>
+                            {isActive && (
+                              <Chip
+                                label="Active"
+                                size="small"
+                                sx={{
+                                  backgroundColor: "#1557E8",
+                                  color: "#FFFFFF",
+                                  fontWeight: 600,
+                                  fontSize: "0.7rem",
+                                }}
+                              />
+                            )}
+                          </div>
+                          <h2 className="mt-2 text-2xl font-bold">
+                            {plan.name}
+                          </h2>
+                          <p
+                            className={`mt-1 text-xs font-semibold ${
+                              isPremium ? "text-slate-300" : "text-[#747B89]"
+                            }`}
+                          >
+                            {plan.priceLabel}
+                          </p>
+                          <p
+                            className={`mt-3 text-sm ${
+                              isPremium ? "text-slate-300" : "text-[#747B89]"
+                            }`}
+                          >
+                            {plan.summary}
+                          </p>
+
+                          <ul className="mt-4 space-y-3 text-sm leading-relaxed">
+                            {plan.features.map((feat) => (
+                              <li key={feat} className="flex items-start gap-2.5">
+                                <CheckCircle2
+                                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                                    isPremium
+                                      ? "text-[#8AB4FF]"
+                                      : "text-[#1557E8]"
+                                  }`}
+                                />
+                                <span>{feat}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <Button
+                          fullWidth
+                          variant={isPremium ? "contained" : "outlined"}
+                          disableElevation
+                          disabled={planLoading || hasPendingPremium}
+                          aria-disabled={isActive || planLoading || hasPendingPremium}
+                          onClick={() => {
+                            if (!isActive) handleSelectPlan(plan.id);
+                          }}
+                          sx={{
+                            mt: 3,
+                            borderRadius: 2,
+                            textTransform: "none",
+                            fontWeight: 600,
+                            backgroundColor: isPremium
+                              ? "#1557E8"
+                              : "transparent",
+                            borderColor: "#E7EAF0",
+                            color: isPremium ? "#FFFFFF" : "#071A42",
+                            "&.Mui-disabled": {
+                              opacity: 0.7,
+                              color: isPremium ? "#FFFFFF" : "#071A42",
+                            },
+                            ...(isActive && !isPremium
+                              ? {
+                                  cursor: "default",
+                                  "&&:hover, &&:focus-visible": {
+                                    backgroundColor: "#EEF3FF",
+                                    borderColor: "#9BB7F5",
+                                    color: "#071A42",
+                                  },
+                                  "&&::before": {
+                                    backgroundColor: "#DCE8FF",
+                                  },
+                                  "&&::after": {
+                                    backgroundColor: "#BBD0FF",
+                                  },
+                                }
+                              : {}),
+                          }}
+                        >
+                          {isActive
+                            ? "Current Plan"
+                            : hasPendingPremium
+                            ? "Request Sent (Pending Admin Confirmation)"
+                            : planLoading
+                            ? "Updating..."
+                            : `Select ${plan.name}`}
+                        </Button>
+                      </Paper>
+                    );
+                  })}
+                </div>
+
+                {/* Invoices & Delivery Status */}
+                <Paper
+                  elevation={0}
+                  sx={{
+                    border: "1px solid #E7EAF0",
+                    borderRadius: 3,
+                    backgroundColor: "#FFFFFF",
+                    p: { xs: 2.25, sm: 2.75 },
+                  }}
+                >
+                  <div className="flex items-center gap-2">
+                    <Receipt className="h-5 w-5 text-[#1557E8]" />
+                    <h2 className="text-base font-bold text-[#071A42]">
+                      Invoices &amp; Delivery Record
+                    </h2>
+                  </div>
+
+                  {invoices.length === 0 ? (
+                    <p className="mt-3 text-xs text-[#747B89]">
+                      No paid plan invoices yet. When you subscribe to a paid
+                      plan and payment is confirmed, your invoice status and
+                      admin delivery record appear here.
+                    </p>
+                  ) : (
+                    <div className="mt-4 space-y-2.5">
+                      {invoices.map((inv) => {
+                        const invId = inv.id || String(inv._id);
+                        const invPlan = inv.plan || (inv.planId === "premium" ? "Premium Plan" : "Free Plan");
+                        const invDate = inv.date || (inv.createdAt || "").slice(0, 10);
+                        const invDelivery = inv.delivery || inv.deliveryStatus || "not_sent";
+                        const invStatus = inv.status || inv.paymentStatus || "pending";
+                        return (
+                          <div
+                            key={invId}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-3.5 text-xs"
+                          >
+                            <div>
+                              <p className="font-bold text-[#071A42]">
+                                {invId} • {invPlan}
+                              </p>
+                              <p className="mt-0.5 text-[#747B89]">
+                                Date: {invDate} • Delivery: {invDelivery}
+                              </p>
+                            </div>
+                            <Chip
+                              label={invStatus}
+                              size="small"
+                              sx={{
+                                backgroundColor: "#EEF3FF",
+                                color: "#1557E8",
+                                fontWeight: 600,
+                              }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </Paper>
+
+                {authUser?.role === "admin" && (
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      border: "1px solid #D6E0F5",
+                      borderRadius: 3,
+                      backgroundColor: "#FFFFFF",
+                      p: 3,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className="h-5 w-5 text-[#1557E8]" />
+                        <h2 className="text-base font-bold text-[#071A42]">
+                          Admin: Manage User Invoices
+                        </h2>
+                      </div>
+                      <Chip
+                        label="Admin Only"
+                        size="small"
+                        sx={{
+                          backgroundColor: "#071A42",
+                          color: "#FFFFFF",
+                          fontWeight: 600,
+                          fontSize: "0.7rem",
+                        }}
+                      />
+                    </div>
+                    {adminInvoices.length === 0 ? (
+                      <p className="mt-3 text-xs text-[#747B89]">
+                        No user invoice requests in MongoDB yet.
+                      </p>
+                    ) : (
+                      <div className="mt-4 space-y-2.5">
+                        {adminInvoices.map((inv) => {
+                          const id = String(inv._id);
+                          return (
+                            <div
+                              key={id}
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-3.5 text-xs"
+                            >
+                              <div>
+                                <p className="font-bold text-[#071A42]">
+                                  {inv.userId?.name || "User"} ({inv.userId?.email}) • {inv.planId}
+                                </p>
+                                <p className="mt-0.5 text-[#747B89]">
+                                  Payment: {inv.paymentStatus} • Delivery: {inv.deliveryStatus}
+                                </p>
+                              </div>
+                              {inv.paymentStatus !== "confirmed" && (
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  disableElevation
+                                  onClick={async () => {
+                                    try {
+                                      const res = await apiFetch(`/api/plans/invoices/${id}`, {
+                                        method: "PATCH",
+                                        body: JSON.stringify({
+                                          paymentStatus: "confirmed",
+                                          deliveryStatus: "sent",
+                                        }),
+                                      });
+                                      setAdminInvoices((prev) =>
+                                        prev.map((x) =>
+                                          String(x._id) === id ? { ...x, ...res.invoice } : x
+                                        )
+                                      );
+                                      setBanner({
+                                        type: "success",
+                                        text: "Invoice confirmed and marked sent.",
+                                      });
+                                    } catch (err) {
+                                      setBanner({ type: "error", text: err.message });
+                                    }
+                                  }}
+                                  sx={{
+                                    backgroundColor: "#1557E8",
+                                    textTransform: "none",
+                                    fontSize: "0.72rem",
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  Confirm &amp; Send Invoice
+                                </Button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </Paper>
+                )}
+              </div>
+            )}
+          </main>
+        </div>
+      </div>
+
+      {/* ================================================================== */}
+      {/* TWO-STEP UPLOAD & OCR REVIEW DIALOG (UNSAVED UNTIL SAVE PAPER)     */}
+      {/* ================================================================== */}
+      <Dialog
+        open={uploadOpen}
+        onClose={handleCloseUpload}
+        fullWidth
+        maxWidth={uploadStep === "review" ? "md" : "sm"}
+      >
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
+          {uploadStep === "pick"
+            ? "Upload Paper"
+            : uploadStep === "scanning"
+            ? "Reading Document..."
+            : "Review Detected Details"}
+        </DialogTitle>
+
+        {uploadStep === "pick" && (
+          <>
+            <DialogContent sx={{ display: "grid", gap: 2, pt: 1 }}>
+              <p className="text-xs leading-relaxed text-[#747B89]">
+                Choose a file from your device or take a photo. Nothing is saved
+                until you review the details.
+              </p>
+
+              <div className="flex items-center gap-4 rounded-2xl border border-[#C9D9FF] bg-[#F3F7FF] p-4 sm:p-5">
+                <div className="relative flex h-16 w-14 shrink-0 items-center justify-center rounded-xl border border-[#DCE6FA] bg-white shadow-sm">
+                  <FileText className="h-8 w-8 text-[#1557E8]" />
+                  <span className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#F3F7FF] bg-[#E8F7EF] text-[#16804A]">
+                    <CheckCircle2 className="h-4 w-4" />
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#123B89]">For the best scan, use a clear image</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#42536F]">
+                    Keep the whole document in frame, use good lighting, and make sure the text is sharp and free of glare. We mark anything unreadable as Not found for you to review.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[#D6E0F5] bg-[#F8F9FC] p-6 text-center transition-colors hover:border-[#1557E8] hover:bg-[#EEF3FF]/40">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]">
+                    <UploadCloud className="h-6 w-6" />
+                  </span>
+                  <span className="mt-3 text-sm font-bold text-[#071A42]">
+                    Choose a File
+                  </span>
+                  <span className="mt-1 text-xs text-[#747B89]">
+                    PDF, JPG, or PNG
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,image/*"
+                    className="hidden"
+                    onChange={(e) => handleFileSelected(e.target.files?.[0])}
+                  />
+                </label>
+
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[#D6E0F5] bg-[#F8F9FC] p-6 text-center transition-colors hover:border-[#1557E8] hover:bg-[#EEF3FF]/40">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]">
+                    <Camera className="h-6 w-6" />
+                  </span>
+                  <span className="mt-3 text-sm font-bold text-[#071A42]">
+                    Take a Photo
+                  </span>
+                  <span className="mt-1 text-xs text-[#747B89]">
+                    Use device camera
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => handleFileSelected(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button
+                onClick={handleCloseUpload}
+                sx={{ textTransform: "none", color: "#747B89" }}
+              >
+                Cancel
+              </Button>
+            </DialogActions>
+          </>
+        )}
+
+        {uploadStep === "scanning" && (
+          <DialogContent sx={{ py: 5, textAlign: "center" }}>
+            <LinearProgress sx={{ borderRadius: 1 }} />
+            <p className="mt-4 text-sm font-semibold text-[#071A42]">
+              Scanning {uploadFile?.name}...
+            </p>
+            <p className="mt-1 text-xs text-[#747B89]">
+              Checking for document type and dates. Not saved yet.
+            </p>
+          </DialogContent>
+        )}
+
+        {uploadStep === "review" && (
+          <form onSubmit={handleSaveUpload}>
+            <DialogContent sx={{ display: "grid", gap: 2, pt: 1, maxHeight: "70vh", overflowY: "auto" }}>
+              <div className="flex items-center justify-between rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] px-3.5 py-2.5 text-xs">
+                <span className="truncate font-semibold text-[#071A42]">
+                  File: {uploadFile?.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={resetUploadState}
+                  className="shrink-0 font-semibold text-[#1557E8] hover:underline"
+                >
+                  Change file
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-start">
+                <section className="min-w-0">
+                  <h3 className="mb-2 text-sm font-semibold text-[#071A42]">Uploaded document</h3>
+                  {uploadFile?.type === "application/pdf" || uploadFile?.name?.toLowerCase().endsWith(".pdf") ? (
+                    <iframe title="Uploaded PDF preview" src={uploadPreviewUrl} className="h-[48vh] min-h-72 w-full rounded-xl border border-[#D6E0F5]" />
+                  ) : uploadPreviewUrl ? (
+                    <img src={uploadPreviewUrl} alt="Uploaded document preview" className="max-h-[55vh] w-full rounded-xl border border-[#D6E0F5] bg-[#F8F9FC] object-contain" />
+                  ) : <p className="rounded-xl border border-dashed p-6 text-sm text-[#747B89]">Preview unavailable for this file.</p>}
+                </section>
+                <section className="grid min-w-0 gap-3">
+                  <Alert severity="info" sx={{ borderRadius: 2, fontSize: "0.75rem" }}>
+                    Check the extracted details, add fields OCR missed, or remove fields you do not need. Changes stay pending until Save.
+                  </Alert>
+
+              <TextField
+                label="Document name"
+                size="small"
+                fullWidth
+                required
+                value={uploadTitle}
+                onChange={(e) => setUploadTitle(e.target.value)}
+                helperText={
+                  uploadFieldStatus.title === "detected"
+                    ? "Detected from file name"
+                    : "Missing — please enter"
+                }
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TextField
+                  select
+                  label="Document type"
+                  size="small"
+                  fullWidth
+                  required
+                  value={uploadType}
+                  onChange={(e) => {
+                    setUploadType(e.target.value);
+                    setUploadFieldStatus((prev) => ({
+                      ...prev,
+                      docType: "detected",
+                    }));
+                  }}
+                  helperText={
+                    uploadFieldStatus.docType === "uncertain"
+                      ? "Uncertain — please verify"
+                      : uploadFieldStatus.docType === "missing"
+                      ? "Missing — please choose"
+                      : "Confirmed"
+                  }
+                >
+                  <MenuItem value="" disabled>
+                    Select document type
+                  </MenuItem>
+                  {DOCUMENT_TYPES.map((t) => (
+                    <MenuItem key={t} value={t}>
+                      {t}
+                    </MenuItem>
+                  ))}
+                </TextField>
+
+                <TextField
+                  select
+                  label="Folder"
+                  size="small"
+                  fullWidth
+                  required={folders.length > 0}
+                  value={uploadFolderId}
+                  onChange={(e) => {
+                    setUploadFolderId(e.target.value);
+                    setUploadFieldStatus((prev) => ({
+                      ...prev,
+                      folderId: "detected",
+                    }));
+                  }}
+                  helperText={
+                    folders.length === 0
+                      ? "Personal Records folder will be created on save"
+                      : uploadFieldStatus.folderId === "missing"
+                      ? "Missing — please choose a folder"
+                      : "Selected"
+                  }
+                >
+                  <MenuItem value="" disabled>
+                    Select folder
+                  </MenuItem>
+                  {folders.map((f) => (
+                    <MenuItem key={f.id} value={f.id}>
+                      {f.name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </div>
+
+              {!uploadHiddenFields.includes("expiryDate") && <div className="flex items-start gap-2">
+                <TextField
+                  label="Expiry / validity date"
+                  type="date"
+                  size="small"
+                  fullWidth
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  value={uploadExpiry}
+                  onChange={(e) => {
+                    setUploadExpiry(e.target.value);
+                    setUploadFieldStatus((prev) => ({ ...prev, expiryDate: e.target.value ? "detected" : "missing" }));
+                  }}
+                  helperText={uploadExpiry ? "Extracted or confirmed by you" : "Not found — optional; leave blank when absent"}
+                />
+                <IconButton aria-label="Remove expiry date field" onClick={() => setUploadHiddenFields((prev) => [...prev, "expiryDate"])} size="small"><Trash2 className="h-4 w-4" /></IconButton>
+              </div>}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[
+                  ["fullName", "Name"], ["dateOfBirth", "Date of birth"], ["age", "Age"],
+                  ["address", "Address"], ["documentNumber", "Document number"], ["vehicleNumber", "Vehicle number"],
+                ].filter(([key]) => !uploadHiddenFields.includes(key) && ((DOC_TYPE_FIELDS[uploadType] || []).includes(key) || uploadExtraFields.includes(key))).map(([key, label]) => {
+                  const value = key === "fullName" ? uploadNameField : key === "address" ? uploadAddressField : uploadExtractedFields[key] ?? "";
+                  return <div key={key} className="flex min-w-0 items-start gap-1">
+                    <TextField label={label} size="small" fullWidth value={value} type={key === "dateOfBirth" ? "date" : "text"} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={value !== "" && value != null ? "Extracted — review or edit" : "Not found"} onChange={(e) => {
+                      if (key === "fullName") setUploadNameField(e.target.value);
+                      else if (key === "address") setUploadAddressField(e.target.value);
+                      else if (key === "dateOfBirth") setUploadExtractedFields((prev) => ({ ...prev, dateOfBirth: e.target.value, age: calculateAgeFromDob(e.target.value) }));
+                      else setUploadExtractedFields((prev) => ({ ...prev, [key]: e.target.value }));
+                    }} />
+                    <IconButton aria-label={`Remove ${label} field`} onClick={() => setUploadHiddenFields((prev) => [...prev, key])} size="small"><Trash2 className="h-4 w-4" /></IconButton>
+                  </div>;
+                })}
+                {uploadCustomFields.map((field, index) => <div key={field.id} className="flex min-w-0 items-start gap-2">
+                  <TextField
+                    label={field.isNaming ? "Field name" : field.name}
+                    size="small"
+                    fullWidth
+                    autoFocus={field.isNaming && index === uploadCustomFields.length - 1}
+                    value={field.isNaming ? field.name : field.value}
+                    placeholder={field.isNaming ? "Enter the detail name" : "Enter or confirm value"}
+                    onChange={(e) => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, [item.isNaming ? "name" : "value"]: e.target.value } : item))}
+                  />
+                  {field.isNaming ? (
+                    <Button type="button" disabled={!field.name.trim()} onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ flexShrink: 0, minWidth: "auto", mt: 0.5, textTransform: "none" }}>Continue</Button>
+                  ) : (
+                    <Button type="button" onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ flexShrink: 0, minWidth: "auto", mt: 0.5, textTransform: "none" }}>Edit name</Button>
+                  )}
+                  <IconButton aria-label="Delete custom field" onClick={() => setUploadCustomFields((prev) => prev.filter((item) => item.id !== field.id))} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton>
+                </div>)}
+              </div>
+              <Button type="button" variant="outlined" onClick={() => setUploadCustomFields((prev) => [...prev, { id: `custom-${Date.now()}-${prev.length}`, name: "", value: "", isNaming: true }])} sx={{ justifySelf: "start", textTransform: "none" }}>Add field</Button>
+              </section>
+            </div>
+
+              {uploadError && <Alert severity="error">{uploadError}</Alert>}
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button
+                onClick={handleCloseUpload}
+                disabled={uploadSaving}
+                sx={{ textTransform: "none", color: "#747B89" }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="contained"
+                disableElevation
+                disabled={uploadSaving}
+                sx={{
+                  backgroundColor: "#1557E8",
+                  textTransform: "none",
+                  fontWeight: 600,
+                }}
+              >
+                {uploadSaving ? "Saving..." : "Save Paper"}
+              </Button>
+            </DialogActions>
+          </form>
+        )}
+      </Dialog>
+
+      <Dialog open={Boolean(detailDoc)} onClose={() => !detailSaving && setDetailDoc(null)} fullWidth maxWidth="xl">
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>{detailDoc?.title || "Document details"}</DialogTitle>
+        {detailDoc && <DialogContent sx={{ maxHeight: "68vh", overflowY: "auto" }}>
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+            <section className="min-w-0">
+              <h3 className="mb-2 text-sm font-semibold text-[#071A42]">Document preview</h3>
+              {detailDoc.fileUrl ? (detailDoc.fileName?.toLowerCase().endsWith(".pdf") ? <iframe title={`Preview of ${detailDoc.title}`} src={detailDoc.fileUrl} className="h-[60vh] min-h-80 w-full rounded-xl border border-[#E7EAF0]" /> : <img src={detailDoc.fileUrl} alt={`Preview of ${detailDoc.title}`} className="max-h-[60vh] w-full rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] object-contain" />) : <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#D6E0F5] bg-[#F8F9FC] text-sm text-[#747B89]">No file preview is available.</div>}
+            </section>
+            <section className="space-y-2">
+              <h3 className="text-sm font-semibold text-[#071A42]">Extracted details</h3>
+              <div className="grid grid-cols-1 gap-x-2 gap-y-1 sm:grid-cols-2">
+              <TextField className="sm:col-span-2" label="File name" size="small" fullWidth value={detailTitle} onChange={(e) => setDetailTitle(e.target.value)} helperText="Rename this file" />
+              <TextField className="sm:col-span-2" label="Expiry / validity date" type="date" size="small" fullWidth value={detailExpiry} slotProps={{ inputLabel: { shrink: true } }} helperText={detailExpiry ? "Review or edit" : "Not found"} onChange={(e) => setDetailExpiry(e.target.value)} />
+              {[["fullName", "Name"], ["dateOfBirth", "Date of birth"], ["age", "Age"], ["address", "Address"], ["documentNumber", "Document number"], ["vehicleNumber", "Vehicle number"]].filter(([key]) => !detailHiddenFields.includes(key)).map(([key, label]) => {
+                const value = key === "age" ? calculateAgeFromDob(detailFields.dateOfBirth) ?? "" : detailFields[key] || "";
+                return <div key={key} className="flex min-w-0 items-start gap-1"><TextField label={label} type={key === "dateOfBirth" ? "date" : "text"} size="small" fullWidth value={value} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={value !== "" ? "Review or edit" : "Not found"} onChange={(e) => key !== "age" && setDetailFields((prev) => ({ ...prev, [key]: e.target.value }))} /><IconButton aria-label={`Delete ${label} field`} onClick={() => { setDetailHiddenFields((prev) => [...prev, key]); setDetailFields((prev) => ({ ...prev, [key]: "" })); }} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton></div>;
+              })}
+              {detailCustomFields.map((field, index) => <div key={field.id} className="col-span-full flex min-w-0 items-start gap-1">
+                <TextField label={field.isNaming ? "Field name" : field.name} size="small" fullWidth value={field.isNaming ? field.name : field.value} placeholder={field.isNaming ? "Enter detail name" : "Enter value"} onChange={(e) => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, [item.isNaming ? "name" : "value"]: e.target.value } : item))} />
+                {field.isNaming ? <Button size="small" disabled={!field.name.trim()} onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ mt: 0.5, textTransform: "none" }}>Continue</Button> : <Button size="small" onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ mt: 0.5, textTransform: "none" }}>Edit name</Button>}
+                <IconButton aria-label="Delete detail field" onClick={() => setDetailCustomFields((prev) => prev.filter((item) => item.id !== field.id))} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton>
+              </div>)}
+              <Button className="sm:col-span-2" variant="outlined" onClick={() => setDetailCustomFields((prev) => [...prev, { id: `detail-${Date.now()}-${prev.length}`, name: "", value: "", isNaming: true }])} startIcon={<Plus className="h-4 w-4" />} sx={{ justifySelf: "start", textTransform: "none" }}>Add field</Button>
+              {detailError && <Alert className="sm:col-span-2" severity="error">{detailError}</Alert>}
+              </div>
+            </section>
+          </div>
+        </DialogContent>}
+        <DialogActions sx={{ px: 3, pb: 2.5, justifyContent: "space-between" }}>
+          <Button color="error" onClick={() => setDocumentDeleteTarget(detailDoc)} disabled={detailSaving} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>Delete document</Button>
+          <div className="flex gap-2"><Button onClick={() => setDetailDoc(null)} disabled={detailSaving} sx={{ textTransform: "none" }}>Close</Button><Button variant="contained" onClick={handleSaveDocumentDetails} disabled={detailSaving} disableElevation sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>{detailSaving ? "Saving…" : "Save changes"}</Button></div>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(documentDeleteTarget)} onClose={() => !documentDeleting && setDocumentDeleteTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Delete document?</DialogTitle>
+        <DialogContent><p className="text-sm leading-relaxed text-[#536078]">This permanently removes <strong>{documentDeleteTarget?.title}</strong> and its stored file.</p></DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setDocumentDeleteTarget(null)} disabled={documentDeleting} sx={{ textTransform: "none" }}>Cancel</Button><Button color="error" variant="contained" onClick={handleDeleteDocument} disabled={documentDeleting} disableElevation sx={{ textTransform: "none" }}>{documentDeleting ? "Deleting…" : "Delete document"}</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(renameFolderTarget)} onClose={() => !folderRenaming && setRenameFolderTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Rename folder</DialogTitle>
+        <form onSubmit={handleRenameFolder}>
+          <DialogContent sx={{ display: "grid", gap: 2 }}>
+            <TextField autoFocus fullWidth label="Folder name" value={renameFolderName} onChange={(e) => setRenameFolderName(e.target.value)} />
+            {renameFolderError && <Alert severity="error">{renameFolderError}</Alert>}
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button type="button" onClick={() => setRenameFolderTarget(null)} disabled={folderRenaming} sx={{ textTransform: "none" }}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={folderRenaming || !renameFolderName.trim()} disableElevation sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>{folderRenaming ? "Saving…" : "Save name"}</Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      <Dialog open={Boolean(deleteFolderTarget)} onClose={() => !folderDeleting && setDeleteFolderTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Remove folder?</DialogTitle>
+        <DialogContent>
+          <p className="text-sm leading-relaxed text-[#536078]">
+            Removing <strong>{deleteFolderTarget?.name}</strong> also deletes all documents stored in it. This cannot be undone.
+          </p>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={() => setDeleteFolderTarget(null)} disabled={folderDeleting} sx={{ textTransform: "none" }}>Cancel</Button>
+          <Button onClick={handleDeleteFolder} disabled={folderDeleting} color="error" variant="contained" disableElevation sx={{ textTransform: "none" }}>{folderDeleting ? "Removing…" : "Remove folder and documents"}</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* ================================================================== */}
+      {/* MARK RENEWED & ARCHIVE OLD COPY DIALOG                             */}
+      {/* ================================================================== */}
+      <Dialog
+        open={Boolean(renewDoc)}
+        onClose={() => setRenewDoc(null)}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
+          Mark Renewed &amp; Archive Old Copy
+        </DialogTitle>
+        <form onSubmit={handleCompleteRenewal}>
+          <DialogContent sx={{ display: "grid", gap: 2, pt: 1 }}>
+            <p className="text-xs text-[#747B89]">
+              Your old copy of{" "}
+              <strong className="text-[#071A42]">{renewDoc?.title}</strong> will
+              be moved to Archive and replaced with your renewed document.
+            </p>
+            <TextField
+              label="Renewed document title"
+              size="small"
+              fullWidth
+              value={renewNewTitle}
+              onChange={(e) => setRenewNewTitle(e.target.value)}
+            />
+            <TextField
+              label="New expiry date"
+              type="date"
+              size="small"
+              fullWidth
+              required
+              slotProps={{ inputLabel: { shrink: true } }}
+              value={renewNewExpiry}
+              onChange={(e) => setRenewNewExpiry(e.target.value)}
+            />
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button
+              onClick={() => setRenewDoc(null)}
+              sx={{ textTransform: "none", color: "#747B89" }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="contained"
+              disableElevation
+              sx={{
+                backgroundColor: "#1557E8",
+                textTransform: "none",
+                fontWeight: 600,
+              }}
+            >
+              Save &amp; Archive Old
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      {/* ================================================================== */}
+      {/* PRIVACY & DATA CONTROLS DIALOG                                     */}
+      {/* ================================================================== */}
+      <Dialog
+        open={privacyOpen}
+        onClose={() => setPrivacyOpen(false)}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
+          Privacy &amp; Data Controls
+        </DialogTitle>
+        <DialogContent sx={{ display: "grid", gap: 2, pt: 1 }}>
+          <div className="rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-3.5 text-xs text-[#747B89]">
+            <p className="flex items-center gap-1.5 font-bold text-[#071A42]">
+              <ShieldCheck className="h-4 w-4 text-[#1557E8]" />
+              Your access &amp; terms
+            </p>
+            <p className="mt-1">
+              Your documents are private to your account. Terms version{" "}
+              {TERMS_INFO.version} ({TERMS_INFO.effectiveDate}).
+            </p>
+          </div>
+          <Button
+            variant="outlined"
+            startIcon={<Download className="h-4 w-4" />}
+            onClick={handleExportRecords}
+            sx={{
+              textTransform: "none",
+              fontWeight: 600,
+              borderColor: "#E7EAF0",
+              color: "#071A42",
+            }}
+          >
+            Export My Records (JSON)
+          </Button>
+          <Button
+            variant="outlined"
+            color="error"
+            startIcon={<Trash2 className="h-4 w-4" />}
+            onClick={handleDeleteAllRecords}
+            sx={{ textTransform: "none", fontWeight: 600 }}
+          >
+            Delete All Session Records
+          </Button>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button
+            onClick={() => setPrivacyOpen(false)}
+            sx={{ textTransform: "none" }}
+          >
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </div>
+  );
+}
