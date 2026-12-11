@@ -863,19 +863,8 @@ function Object3DModel({ id, size = "md" }) {
 /*  MAIN SINGLE-FILE HERO COMPONENT                                           */
 /* -------------------------------------------------------------------------- */
 
-export function MngWellOrbitHero() {
-  const stageRef = useRef(null);
-  const objectRefs = useRef([]);
-
-  const [viewMode, setViewMode] = useState("orbit"); // "orbit" | "grid"
-  const [hoveredId, setHoveredId] = useState(null);
-  const [focusedId, setFocusedId] = useState(null);
-  const [toast, setToast] = useState(null);
-  const [introReady, setIntroReady] = useState(false);
-  const toastIdxRef = useRef(0);
-
-  // Mutable physics & interaction state (read inside single rAF loop)
-  const stateRef = useRef({
+function createInitialPhysicsState() {
+  return {
     objects: ESSENTIALS.map((item, i) => ({
       id: item.id,
       x: 0,
@@ -914,7 +903,22 @@ export function MngWellOrbitHero() {
     orbitAngle: 0,
     startTime: 0,
     reducedMotion: false,
-  });
+  };
+}
+
+export function MngWellOrbitHero() {
+  const stageRef = useRef(null);
+  const objectRefs = useRef([]);
+
+  const [viewMode, setViewMode] = useState("orbit"); // "orbit" | "grid"
+  const [hoveredId, setHoveredId] = useState(null);
+  const [focusedId, setFocusedId] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [introReady, setIntroReady] = useState(false);
+  const toastIdxRef = useRef(0);
+
+  // Mutable physics & interaction state (read inside single rAF loop)
+  const stateRef = useRef(createInitialPhysicsState());
 
   // Active essentials
   const activeIds = useMemo(() => ESSENTIALS.map((item) => item.id), []);
@@ -942,8 +946,8 @@ export function MngWellOrbitHero() {
 
   // Intro headline mask reveal
   useEffect(() => {
-    const t = setTimeout(() => setIntroReady(true), 80);
-    return () => clearTimeout(t);
+    const raf = requestAnimationFrame(() => setIntroReady(true));
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   // Keyboard shortcuts: `Escape` & Arrows for Focus View
@@ -969,25 +973,36 @@ export function MngWellOrbitHero() {
 
   // Single requestAnimationFrame Physics & Orbit Loop (4 substeps per frame)
   useEffect(() => {
-    const st = stateRef.current;
+    const st = createInitialPhysicsState();
+    stateRef.current = st;
     st.startTime = performance.now();
     st.reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
     const updateViewport = () => {
-      if (stageRef.current) {
-        const rect = stageRef.current.getBoundingClientRect();
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (rect && rect.width >= 100 && rect.height >= 100) {
         st.viewport = { w: rect.width, h: rect.height };
       } else {
-        st.viewport = { w: window.innerWidth, h: window.innerHeight };
+        st.viewport = {
+          w: Math.max(320, window.innerWidth),
+          h: Math.max(560, window.innerHeight),
+        };
       }
     };
     updateViewport();
     window.addEventListener("resize", updateViewport);
 
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined" && stageRef.current) {
+      ro = new ResizeObserver(updateViewport);
+      ro.observe(stageRef.current);
+    }
+
     let rafId = 0;
     let lastTime = performance.now();
+    let activeLoop = true;
 
     const stepPhysics = (now) => {
       const rawDt = Math.min(0.032, (now - lastTime) / 1000);
@@ -1199,14 +1214,26 @@ export function MngWellOrbitHero() {
         el.style.pointerEvents = op < 0.15 ? "none" : "auto";
       }
 
+      if (!activeLoop) return;
       rafId = requestAnimationFrame(stepPhysics);
     };
 
     rafId = requestAnimationFrame(stepPhysics);
 
+    const refsSnapshot = objectRefs.current;
     return () => {
+      activeLoop = false;
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", updateViewport);
+      if (ro) ro.disconnect();
+      for (let i = 0; i < refsSnapshot.length; i++) {
+        const el = refsSnapshot[i];
+        if (!el) continue;
+        el.style.transform = "";
+        el.style.opacity = "";
+        el.style.zIndex = "";
+        el.style.pointerEvents = "";
+      }
     };
   }, []);
 
