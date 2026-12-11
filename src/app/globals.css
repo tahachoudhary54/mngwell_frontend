@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #F8F9FC;
+  --ink: #071A42;
+  --navy: #061331;
+  --blue: #1557E8;
+  --blue-light: #EEF3FF;
+  --mute: #747B89;
+  --line: rgba(7, 26, 66, 0.12);
+  --white: #FFFFFF;
+}
+
+@theme inline {
+  --color-background: var(--paper);
+  --color-foreground: var(--ink);
+  --font-sans: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
+  overflow-x: clip;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background-color: #EEF3FF;
+  color: #071A42;
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.65);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 8px 32px rgba(7, 26, 66, 0.05);
+}
+
+.text-glass {
+  background: linear-gradient(135deg, rgba(21, 87, 232, 0.3), rgba(7, 26, 66, 0.08));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.liquid-glass {
+  background: rgba(255, 255, 255, 0.02);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  border: none;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.1);
+  position: relative;
+  overflow: hidden;
+}
+
+.liquid-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.4px;
+  background: linear-gradient(
+    180deg,
+    rgba(21, 87, 232, 0.35) 0%,
+    rgba(21, 87, 232, 0.12) 20%,
+    transparent 40%,
+    transparent 60%,
+    rgba(21, 87, 232, 0.12) 80%,
+    rgba(21, 87, 232, 0.35) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
