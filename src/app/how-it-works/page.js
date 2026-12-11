@@ -16,6 +16,7 @@ import { SiteNavbar } from "@/components/layout/SiteNavbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { HowItWorksJourney } from "@/components/marketing/HowItWorksJourney";
 import { EightStepJourney } from "@/components/marketing/EightStepJourney";
+import { SectionReveal } from "@/components/marketing/SectionReveal";
 
 export const metadata = {
   title: "How It Works — MngWell",
@@ -30,7 +31,7 @@ export default function HowItWorksPage() {
 
       <main className="flex-1">
         <section
-          className="border-b border-[#E7EAF0] bg-[#F8F9FC] pt-28 pb-16 lg:pt-32 lg:pb-20"
+          className="overflow-hidden border-b border-[#E7EAF0] bg-[#F8F9FC] pt-28 pb-16 lg:pt-32 lg:pb-20"
           style={{
             backgroundImage:
               "radial-gradient(rgba(7, 26, 66, 0.05) 1px, transparent 1px)",
@@ -39,7 +40,7 @@ export default function HowItWorksPage() {
         >
           <div className="mx-auto max-w-7xl px-6 lg:px-10">
             <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-16">
-              <div className="lg:col-span-7">
+              <SectionReveal direction="left" className="lg:col-span-7">
                 <p className="text-xs font-medium text-[#1557E8]">
                   How it works
                 </p>
@@ -81,9 +82,9 @@ export default function HowItWorksPage() {
                     </Button>
                   </a>
                 </div>
-              </div>
+              </SectionReveal>
 
-              <div className="lg:col-span-5">
+              <SectionReveal direction="right" delay={0.08} className="lg:col-span-5">
                 <Paper
                   elevation={0}
                   sx={{
@@ -173,7 +174,7 @@ export default function HowItWorksPage() {
                     })}
                   </List>
                 </Paper>
-              </div>
+              </SectionReveal>
             </div>
           </div>
         </section>
@@ -185,7 +186,7 @@ export default function HowItWorksPage() {
         <EightStepJourney />
 
         <section className="bg-[#071A42] py-20 text-white">
-          <div className="mx-auto max-w-4xl px-6 text-center lg:px-10">
+          <SectionReveal direction="up" className="mx-auto max-w-4xl px-6 text-center lg:px-10">
             <h2 className="text-3xl font-bold tracking-[-0.02em] sm:text-4xl">
               Start your personal space today.
             </h2>
@@ -210,7 +211,7 @@ export default function HowItWorksPage() {
                 </Button>
               </Link>
             </div>
-          </div>
+          </SectionReveal>
         </section>
       </main>
 

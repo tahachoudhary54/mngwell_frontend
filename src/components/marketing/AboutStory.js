@@ -20,6 +20,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { gsap } from "@/lib/gsap";
+import { SectionReveal } from "@/components/marketing/SectionReveal";
 
 const CORE_VALUES = [
   {
@@ -298,49 +299,51 @@ export function AboutStory() {
           data-about-parallax
           className="mx-auto max-w-7xl px-6 lg:px-10 will-change-transform"
         >
-          <Paper
-            elevation={0}
-            sx={{
-              border: "1px solid #E7EAF0",
-              borderRadius: 3,
-              backgroundColor: "#FFFFFF",
-              overflow: "hidden",
-            }}
-          >
-            <div className="grid grid-cols-1 divide-y divide-[#E7EAF0] lg:grid-cols-2 lg:divide-y-0 lg:divide-x">
-              <div className="p-8 sm:p-10">
-                <span className="font-mono text-xs font-medium text-[#1557E8] tabular-nums">
-                  01
-                </span>
-                <h2 className="mt-3 text-2xl font-bold tracking-[-0.02em] text-[#071A42]">
-                  Why MngWell exists
-                </h2>
-                <p className="mt-4 text-base leading-relaxed text-[#747B89]">
-                  Modern tools are built for teams and workplaces, yet personal
-                  life still relies on scattered folders, inbox searches, and
-                  mental reminders. We built MngWell so individuals and families
-                  have one dependable space designed specifically for personal
-                  records and responsibilities.
-                </p>
-              </div>
+          <SectionReveal direction="up">
+            <Paper
+              elevation={0}
+              sx={{
+                border: "1px solid #E7EAF0",
+                borderRadius: 3,
+                backgroundColor: "#FFFFFF",
+                overflow: "hidden",
+              }}
+            >
+              <div className="grid grid-cols-1 divide-y divide-[#E7EAF0] lg:grid-cols-2 lg:divide-y-0 lg:divide-x">
+                <SectionReveal direction="left" className="p-8 sm:p-10">
+                  <span className="font-mono text-xs font-medium text-[#1557E8] tabular-nums">
+                    01
+                  </span>
+                  <h2 className="mt-3 text-2xl font-bold tracking-[-0.02em] text-[#071A42]">
+                    Why MngWell exists
+                  </h2>
+                  <p className="mt-4 text-base leading-relaxed text-[#747B89]">
+                    Modern tools are built for teams and workplaces, yet personal
+                    life still relies on scattered folders, inbox searches, and
+                    mental reminders. We built MngWell so individuals and
+                    families have one dependable space designed specifically for
+                    personal records and responsibilities.
+                  </p>
+                </SectionReveal>
 
-              <div className="p-8 sm:p-10">
-                <span className="font-mono text-xs font-medium text-[#1557E8] tabular-nums">
-                  02
-                </span>
-                <h2 className="mt-3 text-2xl font-bold tracking-[-0.02em] text-[#071A42]">
-                  The everyday problem it solves
-                </h2>
-                <p className="mt-4 text-base leading-relaxed text-[#747B89]">
-                  Important dates rarely announce themselves when convenient.
-                  Passports expire before trips, warranties lapse before repairs,
-                  and renewal requirements take hours to piece together. MngWell
-                  organizes what you already have and surfaces clear next steps
-                  before deadlines arrive.
-                </p>
+                <SectionReveal direction="right" delay={0.08} className="p-8 sm:p-10">
+                  <span className="font-mono text-xs font-medium text-[#1557E8] tabular-nums">
+                    02
+                  </span>
+                  <h2 className="mt-3 text-2xl font-bold tracking-[-0.02em] text-[#071A42]">
+                    The everyday problem it solves
+                  </h2>
+                  <p className="mt-4 text-base leading-relaxed text-[#747B89]">
+                    Important dates rarely announce themselves when convenient.
+                    Passports expire before trips, warranties lapse before
+                    repairs, and renewal requirements take hours to piece
+                    together. MngWell organizes what you already have and
+                    surfaces clear next steps before deadlines arrive.
+                  </p>
+                </SectionReveal>
               </div>
-            </div>
-          </Paper>
+            </Paper>
+          </SectionReveal>
         </div>
       </section>
 
@@ -453,8 +456,8 @@ export function AboutStory() {
         </div>
       </section>
 
-      <section className="bg-[#071A42] py-16 text-white">
-        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-6 sm:flex-row sm:items-center lg:px-10">
+      <section className="overflow-hidden bg-[#071A42] py-16 text-white">
+        <SectionReveal direction="up" className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-6 sm:flex-row sm:items-center lg:px-10">
           <div>
             <h2 className="text-2xl font-bold">
               Bring order to everything that matters.
@@ -478,7 +481,7 @@ export function AboutStory() {
           >
             Get Started, It&apos;s Free
           </Button>
-        </div>
+        </SectionReveal>
       </section>
     </div>
   );

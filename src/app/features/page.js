@@ -15,6 +15,7 @@ import {
 import { SiteNavbar } from "@/components/layout/SiteNavbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { FeaturesShowcase } from "@/components/marketing/FeaturesShowcase";
+import { SectionReveal } from "@/components/marketing/SectionReveal";
 
 export const metadata = {
   title: "Features — MngWell",
@@ -29,7 +30,7 @@ export default function FeaturesPage() {
 
       <main className="flex-1">
         <section
-          className="border-b border-[#E7EAF0] bg-[#F8F9FC] pt-28 pb-16 lg:pt-32 lg:pb-20"
+          className="overflow-hidden border-b border-[#E7EAF0] bg-[#F8F9FC] pt-28 pb-16 lg:pt-32 lg:pb-20"
           style={{
             backgroundImage:
               "radial-gradient(rgba(7, 26, 66, 0.05) 1px, transparent 1px)",
@@ -38,7 +39,7 @@ export default function FeaturesPage() {
         >
           <div className="mx-auto max-w-7xl px-6 lg:px-10">
             <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-16">
-              <div className="lg:col-span-7">
+              <SectionReveal direction="left" className="lg:col-span-7">
                 <p className="text-xs font-medium text-[#1557E8]">
                   MngWell capabilities
                 </p>
@@ -81,9 +82,9 @@ export default function FeaturesPage() {
                     </Button>
                   </Link>
                 </div>
-              </div>
+              </SectionReveal>
 
-              <div className="lg:col-span-5">
+              <SectionReveal direction="right" delay={0.08} className="lg:col-span-5">
                 <Paper
                   elevation={0}
                   sx={{
@@ -182,17 +183,17 @@ export default function FeaturesPage() {
                     })}
                   </List>
                 </Paper>
-              </div>
+              </SectionReveal>
             </div>
           </div>
         </section>
 
         <FeaturesShowcase />
 
-        <section className="bg-[#071A42] py-20 text-white lg:py-24">
+        <section className="overflow-hidden bg-[#071A42] py-20 text-white lg:py-24">
           <div className="mx-auto max-w-7xl px-6 lg:px-10">
             <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-16">
-              <div className="lg:col-span-7">
+              <SectionReveal direction="left" className="lg:col-span-7">
                 <p className="text-xs font-medium text-[#8AB4FF]">
                   Start with MngWell
                 </p>
@@ -237,9 +238,9 @@ export default function FeaturesPage() {
                     </Button>
                   </Link>
                 </div>
-              </div>
+              </SectionReveal>
 
-              <div className="lg:col-span-5">
+              <SectionReveal direction="right" delay={0.08} className="lg:col-span-5">
                 <Paper
                   elevation={0}
                   sx={{
@@ -317,7 +318,7 @@ export default function FeaturesPage() {
                     })}
                   </List>
                 </Paper>
-              </div>
+              </SectionReveal>
             </div>
           </div>
         </section>

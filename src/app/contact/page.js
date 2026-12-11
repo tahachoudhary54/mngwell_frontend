@@ -13,6 +13,7 @@ import ListItemText from "@mui/material/ListItemText";
 import { Mail, HelpCircle, ArrowRight, CheckCircle2 } from "lucide-react";
 import { SiteNavbar } from "@/components/layout/SiteNavbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
+import { SectionReveal } from "@/components/marketing/SectionReveal";
 
 export default function ContactPage() {
   const [name, setName] = useState("");
@@ -49,7 +50,7 @@ export default function ContactPage() {
             backgroundSize: "24px 24px",
           }}
         >
-          <div className="mx-auto max-w-7xl px-6 lg:px-10">
+          <SectionReveal direction="up" className="mx-auto max-w-7xl px-6 lg:px-10">
             <div className="max-w-2xl">
               <p className="text-xs font-medium text-[#1557E8]">Contact us</p>
               <h1 className="mt-2.5 text-4xl font-bold tracking-[-0.03em] text-[#071A42] sm:text-5xl">
@@ -60,11 +61,11 @@ export default function ContactPage() {
                 help getting started? Send us a message anytime.
               </p>
             </div>
-          </div>
+          </SectionReveal>
         </section>
 
         <section className="bg-white py-16 lg:py-24">
-          <div className="mx-auto max-w-7xl px-6 lg:px-10">
+          <SectionReveal direction="up" delay={0.06} className="mx-auto max-w-7xl px-6 lg:px-10">
             <Paper
               elevation={0}
               sx={{
@@ -387,7 +388,7 @@ export default function ContactPage() {
                 </div>
               </div>
             </Paper>
-          </div>
+          </SectionReveal>
         </section>
       </main>
 

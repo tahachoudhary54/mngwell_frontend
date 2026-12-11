@@ -17,6 +17,7 @@ import { gsap } from "@/lib/gsap";
 import { SiteNavbar } from "@/components/layout/SiteNavbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { FaqAccordion } from "@/components/marketing/FaqAccordion";
+import { SectionReveal } from "@/components/marketing/SectionReveal";
 
 const FAQ_CATEGORIES = [
   "All",
@@ -183,7 +184,7 @@ export default function FaqPage() {
             backgroundSize: "24px 24px",
           }}
         >
-          <div className="mx-auto max-w-4xl px-6 text-center lg:px-10">
+          <SectionReveal direction="up" className="mx-auto max-w-4xl px-6 text-center lg:px-10">
             <p className="text-xs font-medium text-[#1557E8]">
               Frequently asked questions
             </p>
@@ -368,7 +369,7 @@ export default function FaqPage() {
                 );
               })}
             </div>
-          </div>
+          </SectionReveal>
         </section>
 
         <section className="py-16 lg:py-20">
