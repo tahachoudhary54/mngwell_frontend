@@ -14,6 +14,7 @@ import { Mail, HelpCircle, ArrowRight, CheckCircle2 } from "lucide-react";
 import { SiteNavbar } from "@/components/layout/SiteNavbar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { SectionReveal } from "@/components/marketing/SectionReveal";
+import { apiFetch } from "@/lib/api";
 
 export default function ContactPage() {
   const [name, setName] = useState("");
@@ -22,8 +23,9 @@ export default function ContactPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!name.trim() || !email.trim() || !subject.trim() || !message.trim()) {
       setError("Please fill in all fields before sending your message.");
@@ -34,7 +36,18 @@ export default function ContactPage() {
       return;
     }
     setError("");
-    setSubmitted(true);
+    setSubmitting(true);
+    try {
+      await apiFetch("/api/support", {
+        method: "POST",
+        body: JSON.stringify({ name, email, subject, message }),
+      });
+      setSubmitted(true);
+    } catch (err) {
+      setError(err.message || "We could not send your message. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -240,7 +253,7 @@ export default function ContactPage() {
                           <span className="font-medium text-[#071A42]">
                             {email}
                           </span>{" "}
-                          and will follow up shortly.
+                          for the support team to review. Replies are not sent automatically.
                         </p>
                         <Button
                           variant="outlined"
@@ -360,10 +373,11 @@ export default function ContactPage() {
 
                         <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                           <span className="text-xs text-[#747B89]">
-                            Your message is kept private.
+                            We use your message details to respond to your enquiry.
                           </span>
                           <Button
                             type="submit"
+                            disabled={submitting}
                             variant="contained"
                             endIcon={
                               <ArrowRight
@@ -379,7 +393,7 @@ export default function ContactPage() {
                               "&:hover": { backgroundColor: "#0F3A96" },
                             }}
                           >
-                            Send Message
+                            {submitting ? "Sending…" : "Send Message"}
                           </Button>
                         </div>
                       </form>

@@ -20,6 +20,8 @@ const CHAPTERS = [
     title: "Document Management",
     description:
       "Organize passports, driving licences, national IDs, property deeds, and tax records in one structured, searchable vault.",
+    catalog:
+      "Examples include identity documents, insurance policies, education certificates, property records, vehicle papers, electronics, warranties, maintenance records, and household responsibilities.",
     highlights: [
       "Categorized personal & household folders",
       "Instant metadata search",
@@ -36,7 +38,7 @@ const CHAPTERS = [
     id: "ai-ocr",
     num: "02",
     icon: ScanText,
-    title: "AI OCR",
+    title: "Browser-based OCR",
     description:
       "Upload PDFs or clear photos. MngWell extracts expiry dates, policy numbers, and issuing details for your quick confirmation.",
     highlights: [
@@ -131,7 +133,7 @@ const CHAPTERS = [
     id: "ai-assistant",
     num: "07",
     icon: Sparkles,
-    title: "AI Personal Assistant",
+    title: "Smart Helper",
     description:
       "Ask natural questions about your own records and get immediate, grounded answers linked to your stored documents.",
     highlights: [
@@ -181,6 +183,11 @@ export function FeaturesShowcase() {
                   <p className="mt-4 text-base leading-relaxed text-[#747B89]">
                     {feat.description}
                   </p>
+                  {feat.catalog && (
+                    <p className="mt-3 text-sm leading-relaxed text-[#747B89]">
+                      {feat.catalog}
+                    </p>
+                  )}
                   <ul className="mt-6 space-y-2.5">
                     {feat.highlights.map((h, hIdx) => (
                       <motion.li

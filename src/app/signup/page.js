@@ -118,6 +118,11 @@ export default function SignupPage() {
           acceptedTerms: true,
         }),
       });
+      if (data.verificationRequired) {
+        const delivery = data.deliveryStatus === "failed" ? "failed" : "sent";
+        router.push(`/verify-email?email=${encodeURIComponent(data.email || trimmedEmail)}&delivery=${delivery}`);
+        return;
+      }
       setToken(data.token);
       router.push("/dashboard");
     } catch (err) {

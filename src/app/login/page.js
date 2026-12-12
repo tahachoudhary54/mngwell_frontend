@@ -112,8 +112,12 @@ export default function LoginPage() {
         body: JSON.stringify({ email: trimmedEmail, password }),
       });
       setToken(data.token);
-      router.push("/dashboard");
+      router.replace(data.user?.role === "admin" ? "/admin" : "/dashboard");
     } catch (err) {
+      if (err.message === "Verify your email before signing in.") {
+        router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}`);
+        return;
+      }
       setStatusMessage({
         type: "error",
         text: err.message || "Could not sign in. Please check your credentials and backend server.",

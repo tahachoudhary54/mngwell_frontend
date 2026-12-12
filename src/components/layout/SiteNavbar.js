@@ -12,11 +12,8 @@ import Divider from "@mui/material/Divider";
 
 const NAV_LINKS = [
   { href: "/", label: "Home" },
-  { href: "/dashboard", label: "Dashboard" },
   { href: "/features", label: "Features" },
-  { href: "/documents", label: "Documents" },
   { href: "/how-it-works", label: "How It Works" },
-  { href: "/about", label: "About Us" },
   { href: "/faq", label: "FAQ" },
   { href: "/contact", label: "Contact" },
 ];

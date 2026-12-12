@@ -6,13 +6,13 @@ import { motion } from "motion/react";
 const PRODUCT_LINKS = [
   { label: "Features", href: "/features" },
   { label: "How It Works", href: "/how-it-works" },
-  { label: "AI Assistant", href: "/features#ai-assistant" },
-  { label: "Documents", href: "/documents" },
+  { label: "Smart Helper", href: "/features#ai-assistant" },
+  { label: "Document management", href: "/features#document-management" },
   { label: "Assets & Warranties", href: "/features#asset-management" },
 ];
 
 const EXPLORE_LINKS = [
-  { label: "About Us", href: "/about" },
+  { label: "About MngWell", href: "/#about-mngwell" },
   { label: "FAQ", href: "/faq" },
   { label: "Contact", href: "/contact" },
   { label: "Privacy & Security", href: "/#privacy" },
@@ -25,9 +25,7 @@ const ACCOUNT_LINKS = [
 ];
 
 const LEGAL_LINKS = [
-  { label: "Privacy Policy", href: "/#privacy" },
-  { label: "Terms of Service", href: "#terms-of-service" },
-  { label: "Cookie Policy", href: "#cookie-policy" },
+  { label: "Privacy & Security", href: "/#privacy" },
 ];
 
 function LinkedInIcon({ className = "h-4 w-4" }) {

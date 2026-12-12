@@ -48,6 +48,120 @@ function normalizeDateToIso(raw) {
   return "";
 }
 
+function loadImageElement(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+}
+
+// Convert/resize image to a clean JPEG (<= 1600px) for fast, reliable Groq Vision OCR
+export async function normalizeImageForVision(file) {
+  if (typeof document === "undefined") return file;
+  try {
+    const img = await loadImageElement(file);
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const w = Math.max(64, Math.round(img.width * scale));
+    const h = Math.max(64, Math.round(img.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise((res) =>
+      canvas.toBlob(res, "image/jpeg", 0.9)
+    );
+    return blob || file;
+  } catch {
+    return file;
+  }
+}
+
+// Upscale + grayscale + contrast boost for sharper Tesseract fallback OCR
+export async function preprocessImageForTesseract(file) {
+  if (typeof document === "undefined") return file;
+  try {
+    const img = await loadImageElement(file);
+    const targetMinWidth = 1400;
+    const maxDim = 2200;
+    let scale = img.width < targetMinWidth ? targetMinWidth / img.width : 1;
+    if (Math.max(img.width, img.height) * scale > maxDim) {
+      scale = maxDim / Math.max(img.width, img.height);
+    }
+    const w = Math.round(img.width * scale);
+    const h = Math.round(img.height * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.filter = "grayscale(100%) contrast(135%) brightness(105%)";
+    ctx.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise((res) =>
+      canvas.toBlob(res, "image/png")
+    );
+    return blob || file;
+  } catch {
+    return file;
+  }
+}
+
+// Extract embedded text from compressed PDFs, or render page 1 as JPEG for scanned PDFs
+export async function extractPdfContent(file) {
+  try {
+    const pdfjsLib = await import("pdfjs-dist");
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+      "pdfjs-dist/build/pdf.worker.min.mjs",
+      import.meta.url
+    ).toString();
+
+    const buffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+    const maxPages = Math.min(pdf.numPages || 1, 3);
+    const textChunks = [];
+
+    for (let i = 1; i <= maxPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      const pageText = (content.items || [])
+        .map((item) => item.str || "")
+        .join(" ")
+        .trim();
+      if (pageText) textChunks.push(pageText);
+    }
+
+    const rawText = textChunks.join("\n").trim();
+    if (rawText.length >= 25) {
+      return { rawText, pageImageBlob: null };
+    }
+
+    // Scanned / image-only PDF -> render page 1 to canvas for Vision/Tesseract OCR
+    const page1 = await pdf.getPage(1);
+    const viewport = page1.getViewport({ scale: 2 });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext("2d");
+    await page1.render({ canvasContext: ctx, viewport }).promise;
+    const pageImageBlob = await new Promise((res) =>
+      canvas.toBlob(res, "image/jpeg", 0.9)
+    );
+    return { rawText: "", pageImageBlob };
+  } catch {
+    const fallbackText = await file.slice(0, 500000).text().catch(() => "");
+    return { rawText: fallbackText, pageImageBlob: null };
+  }
+}
+
 function detectDocumentType(text, filename) {
   const combined = `${filename} ${text}`.toLowerCase();
   if (
@@ -59,7 +173,12 @@ function detectDocumentType(text, filename) {
   ) {
     return "Aadhaar Card";
   }
-  if (combined.includes("passport") || combined.includes("republic of india")) {
+  if (
+    combined.includes("passport") ||
+    combined.includes("republic of india") ||
+    /p<[a-z]{3}/i.test(text) ||
+    /\b[a-z]{3}\d{6}\d[mf]\d{6}\d/i.test(text)
+  ) {
     return "Passport";
   }
   if (
@@ -97,35 +216,58 @@ function extractFieldsFromText(rawText, docType) {
     .map((l) => l.trim())
     .filter(Boolean);
 
-  // 1. Date of Birth
-  let dateOfBirth = "";
-  for (const line of lines) {
-    if (/(dob|date\s*of\s*birth|d\.o\.b|birth)/i.test(line)) {
-      const parsed = normalizeDateToIso(line);
-      if (parsed) {
-        dateOfBirth = parsed;
-        break;
+  // 1. Passport MRZ fallback parsing
+  let mrzName = "";
+  let mrzDob = "";
+  let mrzExpiry = "";
+  const mrzLine1 = rawText.match(/P<[A-Z]{3}([A-Z]+)<<([A-Z<]+)/i);
+  if (mrzLine1) {
+    const surname = mrzLine1[1].replace(/</g, " ").trim();
+    const given = mrzLine1[2].replace(/<+/g, " ").trim();
+    mrzName = `${given} ${surname}`.trim();
+  }
+  const mrzLine2 = rawText.match(/([A-Z]{3})(\d{2})(\d{2})(\d{2})\d[MF](\d{2})(\d{2})(\d{2})\d/i);
+  if (mrzLine2) {
+    const dobYy = Number(mrzLine2[2]);
+    const dobYear = dobYy > 30 ? 1900 + dobYy : 2000 + dobYy;
+    mrzDob = `${dobYear}-${mrzLine2[3]}-${mrzLine2[4]}`;
+    const expYear = 2000 + Number(mrzLine2[5]);
+    mrzExpiry = `${expYear}-${mrzLine2[6]}-${mrzLine2[7]}`;
+  }
+
+  // 2. Date of Birth
+  let dateOfBirth = mrzDob;
+  if (!dateOfBirth) {
+    for (const line of lines) {
+      if (/(dob|date\s*of\s*birth|d\.o\.b|birth)/i.test(line)) {
+        const parsed = normalizeDateToIso(line);
+        if (parsed) {
+          dateOfBirth = parsed;
+          break;
+        }
       }
     }
   }
 
-  // 2. Expiry / Renewal / Validity Date (ONLY if explicitly labeled; never guess for Aadhaar)
-  let expiryDate = "";
-  for (const line of lines) {
-    if (
-      /(expiry|expires|valid\s*till|valid\s*until|valid\s*upto|validity|renewal\s*date|due\s*date)/i.test(
-        line
-      )
-    ) {
-      const parsed = normalizeDateToIso(line);
-      if (parsed) {
-        expiryDate = parsed;
-        break;
+  // 3. Expiry / Renewal / Validity Date
+  let expiryDate = mrzExpiry;
+  if (!expiryDate) {
+    for (const line of lines) {
+      if (
+        /(expiry|expires|valid\s*till|valid\s*until|valid\s*upto|validity|renewal\s*date|due\s*date)/i.test(
+          line
+        )
+      ) {
+        const parsed = normalizeDateToIso(line);
+        if (parsed) {
+          expiryDate = parsed;
+          break;
+        }
       }
     }
   }
 
-  // 3. Document Number
+  // 4. Document Number
   let documentNumber = "";
   const aadhaarMatch = rawText.match(/\b(\d{4}\s\d{4}\s\d{4})\b/);
   const passportMatch = rawText.match(/\b([A-Z]\d{7})\b/);
@@ -143,22 +285,22 @@ function extractFieldsFromText(rawText, docType) {
     documentNumber = labeledNumMatch[1].trim();
   }
 
-  // 4. Vehicle Number
+  // 5. Vehicle Number
   let vehicleNumber = "";
   const vehMatch = rawText.match(/\b([A-Z]{2}[-\s]?\d{1,2}[-\s]?[A-Z]{1,3}[-\s]?\d{4})\b/);
   if (vehMatch) {
     vehicleNumber = vehMatch[1].replace(/\s+/g, "-");
   }
 
-  // 5. Name
-  let fullName = "";
+  // 6. Name
+  let fullName = mrzName;
   const ignoredHeaders = /(government|india|uidai|unique|identification|authority|aadhaar|passport|driving|licence|license|republic|income|tax|department|address|dob|valid|expiry)/i;
   const labeledName = rawText.match(
     /(?:^|\n)\s*(?:name|holder|insured\s*name)[:\s-]+([A-Za-z][A-Za-z\s.]{2,40})/i
   );
-  if (labeledName && !ignoredHeaders.test(labeledName[1])) {
+  if (!fullName && labeledName && !ignoredHeaders.test(labeledName[1])) {
     fullName = labeledName[1].trim();
-  } else {
+  } else if (!fullName) {
     const dobIdx = lines.findIndex((l) => /(dob|date\s*of\s*birth)/i.test(l));
     if (dobIdx > 0) {
       for (let i = dobIdx - 1; i >= Math.max(0, dobIdx - 3); i--) {
@@ -175,7 +317,7 @@ function extractFieldsFromText(rawText, docType) {
     }
   }
 
-  // 6. Address
+  // 7. Address
   let address = "";
   const addrIdx = lines.findIndex((l) => /^(address|addr|c\/o|s\/o|d\/o|w\/o)[:\s,-]/i.test(l));
   if (addrIdx !== -1) {
@@ -206,8 +348,9 @@ export async function runDocumentOcr(file, onProgress) {
     .trim();
 
   let rawText = "";
-  if (file.type.startsWith("image/")) {
-    const result = await Tesseract.recognize(file, "eng", {
+  if (file.type.startsWith("image/") || file instanceof Blob) {
+    const processed = await preprocessImageForTesseract(file);
+    const result = await Tesseract.recognize(processed, "eng", {
       logger: (m) => {
         if (m.status === "recognizing text" && typeof onProgress === "function") {
           onProgress(Math.round((m.progress || 0) * 100));
@@ -215,34 +358,7 @@ export async function runDocumentOcr(file, onProgress) {
       },
     });
     rawText = result?.data?.text || "";
-  } else if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
-    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-      "pdfjs-dist/legacy/build/pdf.worker.mjs",
-      import.meta.url
-    ).toString();
-    const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-    const pageTexts = [];
-    let completed = 0;
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-      const page = await pdf.getPage(pageNumber);
-      const textContent = await page.getTextContent();
-      let pageText = textContent.items.map((item) => item.str || "").join(" ").trim();
-      if (!pageText) {
-        const viewport = page.getViewport({ scale: 2 });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        await page.render({ canvas, canvasContext: canvas.getContext("2d"), viewport }).promise;
-        const result = await Tesseract.recognize(canvas, "eng");
-        pageText = result?.data?.text || "";
-      }
-      pageTexts.push(pageText);
-      completed += 1;
-      if (typeof onProgress === "function") onProgress(Math.round((completed / pdf.numPages) * 100));
-    }
-    rawText = pageTexts.join("\n");
-  } else if (file.type.startsWith("text/")) {
+  } else {
     rawText = await file.slice(0, 500000).text().catch(() => "");
   }
 
@@ -256,4 +372,3 @@ export async function runDocumentOcr(file, onProgress) {
     fields,
   };
 }
-

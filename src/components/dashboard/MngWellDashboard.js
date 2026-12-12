@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
 import { apiFetch, clearToken, getToken } from "@/lib/api";
 import Button from "@mui/material/Button";
@@ -45,6 +46,7 @@ import {
   Download,
   Trash2,
   Lock,
+  LogOut,
   Users,
   GitBranch,
   MessageSquare,
@@ -62,7 +64,14 @@ import {
   createSampleDocuments,
   TERMS_INFO,
 } from "@/lib/mngwellData";
-import { runDocumentOcr, DOCUMENT_TYPES, DOC_TYPE_FIELDS, calculateAgeFromDob } from "@/lib/documentOcr";
+import {
+  runDocumentOcr,
+  normalizeImageForVision,
+  extractPdfContent,
+  DOCUMENT_TYPES,
+  DOC_TYPE_FIELDS,
+  calculateAgeFromDob,
+} from "@/lib/documentOcr";
 
 const NAV_ITEMS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
@@ -72,6 +81,17 @@ const NAV_ITEMS = [
   { id: "renewal", label: "Renewal Help", icon: Compass },
   { id: "plans", label: "Plans & Invoices", icon: CreditCard },
 ];
+const cancelActionSx = {
+  color: "#123B9B !important",
+  border: "1px solid #AFC4F5 !important",
+  backgroundColor: "#F1F5FF !important",
+  textTransform: "none",
+  "&:hover, &:focus-visible": {
+    color: "#FFFFFF !important",
+    borderColor: "#1557E8 !important",
+    backgroundColor: "#1557E8 !important",
+  },
+};
 
 function getExpiryGroup(expiryDate) {
   if (!expiryDate) return "up-to-date";
@@ -127,15 +147,19 @@ function detectCrossDocMismatches(documents) {
 }
 
 export function MngWellDashboard() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState("dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Authenticated account state (null = preview workspace)
   const [authUser, setAuthUser] = useState(null);
   const [adminInvoices, setAdminInvoices] = useState([]);
+  const [platformAnnouncements, setPlatformAnnouncements] = useState([]);
 
   // Plan & Invoice state (Free default per Flow.md, preview session state)
   const [planId, setPlanId] = useState("free");
+  const [planCatalog, setPlanCatalog] = useState(PLANS_CONFIG);
+  const [renewalGuides, setRenewalGuides] = useState(INDIA_RENEWAL_GUIDES);
   const [invoices, setInvoices] = useState([]);
 
   // Folders & Documents state (starts empty so empty states are helpful & honest)
@@ -216,13 +240,20 @@ export function MngWellDashboard() {
       try {
         const me = await apiFetch("/api/auth/me");
         if (cancelled) return;
+        if (me.user?.role === "admin") {
+          window.location.replace("/admin");
+          return;
+        }
         setAuthUser(me.user);
         setPlanId(me.user.planId || "free");
 
-        const [foldersRes, docsRes, invRes] = await Promise.all([
+        const [foldersRes, docsRes, invRes, plansRes, guidesRes, announcementsRes] = await Promise.all([
           apiFetch("/api/folders"),
           apiFetch("/api/documents"),
           apiFetch("/api/plans/invoices"),
+          apiFetch("/api/plans"),
+          apiFetch("/api/plans/renewal-guides"),
+          apiFetch("/api/notifications"),
         ]);
         if (cancelled) return;
 
@@ -243,6 +274,15 @@ export function MngWellDashboard() {
           }))
         );
         setInvoices(invRes.invoices || []);
+        if (plansRes.plans?.length) {
+          setPlanCatalog((current) => Object.fromEntries(plansRes.plans.map((plan) => {
+            const existing = current[plan.id] || {};
+            const priceLabel = plan.price !== null && plan.price !== undefined ? `₹${Number(plan.price).toLocaleString("en-IN")}${plan.billingPeriod ? ` / ${plan.billingPeriod}` : ""}` : plan.priceLabel || existing.priceLabel;
+            return [plan.id, { ...existing, ...plan, priceLabel, summary: plan.description || plan.summary || existing.summary, whatsappAllowed: plan.whatsappRemindersAllowed ?? plan.whatsappAllowed ?? existing.whatsappAllowed }];
+          })));
+        }
+        if (guidesRes.guides?.length) setRenewalGuides(guidesRes.guides);
+        setPlatformAnnouncements(announcementsRes.announcements || []);
 
         if (me.user.role === "admin") {
           const adminRes = await apiFetch("/api/plans/admin/invoices");
@@ -278,10 +318,12 @@ export function MngWellDashboard() {
     setDocuments([]);
     setInvoices([]);
     setPlanId("free");
-    setBanner({ type: "info", text: "Signed out." });
+    setBanner(null);
+    router.replace("/login");
   };
 
-  const currentPlan = PLANS_CONFIG[planId];
+  const currentPlan = planCatalog[planId] || PLANS_CONFIG[planId];
+  const canAddFolder = currentPlan.folderCountLimit == null || folders.length < currentPlan.folderCountLimit;
   const activeDocs = useMemo(
     () => documents.filter((d) => d.status === "active"),
     [documents]
@@ -422,7 +464,9 @@ export function MngWellDashboard() {
     if (!deleteFolderTarget || folderDeleting) return;
     setFolderDeleting(true);
     try {
-      if (authUser) await apiFetch(`/api/folders/${deleteFolderTarget.id}`, { method: "DELETE" });
+      if (authUser && /^[a-f\d]{24}$/i.test(String(deleteFolderTarget.id))) {
+        await apiFetch(`/api/folders/${deleteFolderTarget.id}`, { method: "DELETE" });
+      }
       setFolders((prev) => prev.filter((folder) => folder.id !== deleteFolderTarget.id));
       setDocuments((prev) => prev.filter((doc) => doc.folderId !== deleteFolderTarget.id));
       if (selectedFolderId === deleteFolderTarget.id) setSelectedFolderId("all");
@@ -453,7 +497,7 @@ export function MngWellDashboard() {
     setRenameFolderError("");
     try {
       let renamed = { ...renameFolderTarget, name };
-      if (authUser) {
+      if (authUser && /^[a-f\d]{24}$/i.test(String(renameFolderTarget.id))) {
         const result = await apiFetch(`/api/folders/${renameFolderTarget.id}`, {
           method: "PATCH",
           body: JSON.stringify({ name }),
@@ -596,7 +640,59 @@ export function MngWellDashboard() {
     setUploadScanning(true);
 
     try {
-      const result = await runDocumentOcr(file);
+      const cleanName = file.name
+        .replace(/\.[^/.]+$/, "")
+        .replace(/[_-]+/g, " ")
+        .trim();
+      let result = null;
+
+      if (file.type.startsWith("image/")) {
+        try {
+          const visionBlob = await normalizeImageForVision(file);
+          const formData = new FormData();
+          formData.append("file", visionBlob, file.name.replace(/\.[^/.]+$/, ".jpg"));
+          formData.append("fileName", file.name);
+          result = await apiFetch("/api/documents/ocr", {
+            method: "POST",
+            body: formData,
+          });
+        } catch {
+          result = await runDocumentOcr(file);
+        }
+      } else if (file.type === "application/pdf") {
+        const { rawText, pageImageBlob } = await extractPdfContent(file);
+        try {
+          if (rawText) {
+            result = await apiFetch("/api/documents/ocr", {
+              method: "POST",
+              body: JSON.stringify({ rawText, fileName: file.name }),
+            });
+          } else if (pageImageBlob) {
+            const formData = new FormData();
+            formData.append("file", pageImageBlob, "page-1.jpg");
+            formData.append("fileName", file.name);
+            result = await apiFetch("/api/documents/ocr", {
+              method: "POST",
+              body: formData,
+            });
+          }
+        } catch {
+          if (pageImageBlob) {
+            const imgFile = new File([pageImageBlob], `${cleanName}.jpg`, {
+              type: "image/jpeg",
+            });
+            result = await runDocumentOcr(imgFile);
+          }
+        }
+      }
+
+      if (!result) {
+        result = await runDocumentOcr(file);
+      }
+      if (!result.title) {
+        result.title = cleanName;
+      }
+
       const fields = result.fields || {};
       const detectedType = result.docType || "";
       setUploadTitle(result.title || "");
@@ -1235,14 +1331,17 @@ export function MngWellDashboard() {
           Privacy &amp; Data Controls
         </button>
         {authUser ? (
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            <span className="truncate">{authUser.email}</span>
-            <span className="text-[#8AB4FF]">Sign Out</span>
-          </button>
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
+            <span className="min-w-0 truncate text-xs font-medium text-slate-200" title={authUser.email}>{authUser.email}</span>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#1557E8]/15 px-2.5 py-1.5 text-xs font-semibold text-[#AFC9FF] transition-colors hover:bg-[#1557E8] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8AB4FF]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
+            </button>
+          </div>
         ) : (
           <Link
             href="/login"
@@ -1373,7 +1472,7 @@ export function MngWellDashboard() {
           </header>
 
           {/* Content Container */}
-          <main className="mx-auto w-full max-w-6xl flex-1 space-y-8 px-5 py-7 sm:px-8 lg:px-10 lg:py-8">
+          <main className={`mx-auto w-full ${activeTab === "documents" ? "max-w-none" : "max-w-6xl"} flex-1 space-y-8 px-5 py-7 sm:px-8 lg:px-10 lg:py-8`}>
             {/* Session / Action Banner */}
             {banner && (
               <Alert
@@ -1812,23 +1911,6 @@ export function MngWellDashboard() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2.5">
-                    {activeDocs.length === 0 && (
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        onClick={handleLoadSampleData}
-                        sx={{
-                          borderColor: "#E7EAF0",
-                          backgroundColor: "#FFFFFF",
-                          color: "#071A42",
-                          textTransform: "none",
-                          fontWeight: 600,
-                          borderRadius: 2,
-                        }}
-                      >
-                        Load sample records
-                      </Button>
-                    )}
                     {selectedFolderId === "all" && <Button
                       variant="contained"
                       size="small"
@@ -1858,9 +1940,9 @@ export function MngWellDashboard() {
                           <div><h2 className="text-lg font-bold text-[#071A42]">Your folders</h2><p className="text-sm text-[#747B89]">Open a folder to view and add its documents.</p></div>
                           <p className="text-xs font-medium text-[#747B89]">{currentPlan.folderCountLimit == null ? `${folders.length} folders` : `${folders.length} of ${currentPlan.folderCountLimit} folders`}</p>
                         </div>
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                        <div className="flex flex-wrap items-start gap-4">
                           {folders.map((folder) => {
-                            return <Paper key={folder.id} elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 1.5, backgroundColor: "#FFFFFF" }}>
+                            return <Paper key={folder.id} elevation={0} sx={{ width: "100%", maxWidth: 460, border: "1px solid #E7EAF0", borderRadius: 3, p: 1.5, backgroundColor: "#FFFFFF" }}>
                               <div className="flex items-center justify-between gap-1">
                                 <button type="button" onClick={() => setSelectedFolderId(folder.id)} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-[#F8F9FC]">
                                   <span className="rounded-xl bg-[#EEF3FF] p-3 text-[#1557E8]"><FolderOpen className="h-7 w-7" /></span>
@@ -1871,25 +1953,25 @@ export function MngWellDashboard() {
                               </div>
                             </Paper>;
                           })}
-                          {currentPlan.folderCountLimit == null || folders.length < currentPlan.folderCountLimit ? (
-                            <Paper elevation={0} sx={{ border: "1px dashed #B8C9EA", borderRadius: 3, p: 2.5, backgroundColor: "#F8FAFF" }}>
+                          {canAddFolder ? (
+                            <Paper elevation={0} sx={{ width: "100%", maxWidth: 460, border: "1px dashed #B8C9EA", borderRadius: 3, p: 2.5, backgroundColor: "#F8FAFF" }}>
                               <h3 className="font-bold text-[#071A42]">Add a folder</h3><p className="mt-1 text-xs text-[#747B89]">Choose a name that helps you find your documents.</p>
-                              <form onSubmit={handleCreateFolder} className="mt-4 space-y-3">
+                              <form onSubmit={handleCreateFolder} className="mt-4 flex flex-col" style={{ rowGap: 12 }}>
                                 <TextField id="new-folder-name" size="small" fullWidth label="Folder name" placeholder="e.g. Home & Property" value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} />
                                 {currentPlan.familyFoldersAllowed && <TextField select size="small" fullWidth label="Folder type" value={newFolderScope} onChange={(e) => setNewFolderScope(e.target.value)}><MenuItem value="personal">Personal folder</MenuItem><MenuItem value="family">Family group folder</MenuItem></TextField>}
                                 {folderError && <Alert severity="warning" sx={{ fontSize: "0.75rem" }}>{folderError}</Alert>}
-                                <Button type="submit" fullWidth variant="contained" disableElevation startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none", borderRadius: 2 }}>Create folder</Button>
+                                <Button type="submit" fullWidth variant="contained" disableElevation startIcon={<Plus className="h-4 w-4" />} sx={{ mt: 0, backgroundColor: "#1557E8", textTransform: "none", borderRadius: 2 }}>Create folder</Button>
                               </form>
                               {currentPlan.folderCountLimit !== null && <p className="mt-3 text-xs text-[#747B89]">Free plan includes {currentPlan.folderCountLimit} folders.</p>}
                             </Paper>
-                          ) : <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2.5, backgroundColor: "#F8F9FC" }}><h3 className="font-bold text-[#071A42]">Folder limit reached</h3><p className="mt-1 text-xs leading-relaxed text-[#747B89]">Remove a folder to make room, or upgrade your plan for more folders.</p></Paper>}
+                          ) : <Paper elevation={0} sx={{ width: "100%", maxWidth: 460, border: "1px solid #E7EAF0", borderRadius: 3, p: 2.5, backgroundColor: "#F8F9FC" }}><h3 className="font-bold text-[#071A42]">Folder limit reached</h3><p className="mt-1 text-xs leading-relaxed text-[#747B89]">Remove a folder to make room, or upgrade your plan for more folders.</p></Paper>}
                         </div>
                         {folders.length === 0 && <Paper elevation={0} sx={{ border: "1px dashed #D6E0F5", borderRadius: 3, p: 4, textAlign: "center", backgroundColor: "#FFFFFF" }}><FolderOpen className="mx-auto h-9 w-9 text-[#1557E8]" /><p className="mt-3 font-semibold text-[#071A42]">No folders yet</p><p className="mt-1 text-sm text-[#747B89]">Create your first folder to start organizing documents.</p></Paper>}
                       </section>
-                      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+                      <div className={`grid grid-cols-1 items-start gap-4 ${mismatches.length > 0 ? "lg:grid-cols-2" : "lg:grid-cols-1"}`}>
                       <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 3, backgroundColor: "#FFFFFF" }}>
                         <h2 className="mb-4 text-sm font-bold text-[#071A42]">Your document summary</h2>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${mismatches.length === 0 ? "xl:grid-cols-4" : ""}`}>
                           {[{ label: "Total documents", value: documents.length, icon: FileText }, { label: "Expired", value: activeDocs.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: activeDocs.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: archivedDocs.length, icon: RefreshCw }].map((stat) => <div key={stat.label} className="flex min-w-0 items-center justify-between gap-4 rounded-2xl border border-[#E7EAF0] bg-[#FBFCFE] px-4 py-3.5">
                             <div className="min-w-0"><p className="truncate text-sm font-medium text-[#747B89]">{stat.label}</p><p className="mt-1 text-2xl font-bold leading-none text-[#071A42] tabular-nums">{stat.value}</p></div>
                             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]"><stat.icon className="h-5 w-5" /></span>
@@ -1907,7 +1989,7 @@ export function MngWellDashboard() {
                   ) : (
                     <>
                       {(() => { const folder = folders.find((item) => item.id === selectedFolderId); const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7EAF0] bg-white p-4 sm:p-5">
-                        <div className="flex min-w-0 items-center gap-3"><Button onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none" }}>Folders</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name || "Folder"}</h2><p className="text-xs text-[#747B89]">{folderDocs.length} documents stored</p></div></div>
+                        <div className="flex min-w-0 items-center gap-3"><Button variant="outlined" onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none", fontWeight: 600, borderRadius: 2, px: 1.75, py: 0.65, backgroundColor: "#EEF3FF", borderColor: "#D6E0F5", color: "#1557E8", "&:hover": { backgroundColor: "#1557E8", borderColor: "#1557E8", color: "#FFFFFF" } }}>Folders</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name || "Folder"}</h2><p className="text-xs text-[#747B89]">{folderDocs.length} documents stored</p></div></div>
                         <div className="flex flex-wrap items-center gap-2"><Button variant="outlined" onClick={() => openRenameFolder(folder)} startIcon={<Pencil className="h-4 w-4" />} sx={{ textTransform: "none" }}>Rename</Button><Button variant="outlined" onClick={() => setDeleteFolderTarget(folder)} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>Remove folder</Button><Button variant="contained" onClick={() => handleOpenUploadInFolder(selectedFolderId)} startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>Add document</Button></div>
                       </div>; })()}
                       {(() => { const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); const active = folderDocs.filter((doc) => doc.status !== "archived"); const values = [{ label: "Files", value: folderDocs.length, icon: FileText }, { label: "Expired", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: folderDocs.filter((doc) => doc.status === "archived").length, icon: RefreshCw }]; return <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2, backgroundColor: "#FFFFFF" }}><div className="grid grid-cols-2 divide-x divide-y divide-[#E7EAF0] sm:grid-cols-4 sm:divide-y-0">{values.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 px-3 py-2"><div><p className="text-xs text-[#747B89]">{item.label}</p><p className="mt-0.5 text-xl font-bold text-[#071A42]">{item.value}</p></div><item.icon className="h-5 w-5 text-[#1557E8]" /></div>)}</div></Paper>; })()}
@@ -2106,7 +2188,7 @@ export function MngWellDashboard() {
                     <p className="text-sm leading-6 text-[#596273]">This removes all questions and answers from this session.</p>
                   </DialogContent>
                   <DialogActions sx={{ p: 2 }}>
-                    <Button onClick={() => setClearChatHistoryOpen(false)} sx={{ textTransform: "none" }}>Cancel</Button>
+                    <Button onClick={() => setClearChatHistoryOpen(false)} variant="outlined" sx={cancelActionSx}>Cancel</Button>
                     <Button
                       color="error"
                       variant="contained"
@@ -2285,6 +2367,21 @@ export function MngWellDashboard() {
                     <span className="inline-flex items-center gap-1.5 font-medium text-[#667085]"><CheckCircle2 className="h-4 w-4" />No expiry date / up to date</span>
                   </div>
                 </div>
+
+                {platformAnnouncements.length > 0 && (
+                  <section className="rounded-2xl border border-[#C9D8FB] bg-[#F5F8FF] p-4 sm:p-5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-[#071A42]"><BellRing className="h-4 w-4 text-[#1557E8]" />Platform updates</div>
+                    <div className="mt-3 grid gap-3 md:grid-cols-2">
+                      {platformAnnouncements.map((item) => (
+                        <article key={item._id} className="rounded-xl border border-[#DDE7FF] bg-white p-4">
+                          <p className="text-sm font-semibold text-[#071A42]">{item.title}</p>
+                          <p className="mt-1 whitespace-pre-wrap text-sm leading-5 text-[#596273]">{item.message}</p>
+                          <p className="mt-2 text-xs text-[#747B89]">{new Date(item.publishedAt).toLocaleDateString()}</p>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
                 {activeDocs.length === 0 ? (
                   <Paper
@@ -2497,7 +2594,7 @@ export function MngWellDashboard() {
                 </div>
 
                 <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-                  {INDIA_RENEWAL_GUIDES.map((guide) => (
+                  {renewalGuides.map((guide) => (
                     <Paper
                       key={guide.id}
                       elevation={0}
@@ -2586,7 +2683,7 @@ export function MngWellDashboard() {
                 )}
 
                 <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-                  {[PLANS_CONFIG.free, PLANS_CONFIG.premium].map((plan) => {
+                  {[planCatalog.free || PLANS_CONFIG.free, planCatalog.premium || PLANS_CONFIG.premium].filter((plan) => plan.enabled !== false).map((plan) => {
                     const isActive = planId === plan.id;
                     const isPremium = plan.id === "premium";
                     const hasPendingPremium =
@@ -2842,11 +2939,13 @@ export function MngWellDashboard() {
                                   disableElevation
                                   onClick={async () => {
                                     try {
+                                      const paymentReference = window.prompt("Enter the verified payment reference before confirming payment:");
+                                      if (!paymentReference?.trim()) return;
                                       const res = await apiFetch(`/api/plans/invoices/${id}`, {
                                         method: "PATCH",
                                         body: JSON.stringify({
                                           paymentStatus: "confirmed",
-                                          deliveryStatus: "sent",
+                                          paymentReference: paymentReference.trim(),
                                         }),
                                       });
                                       setAdminInvoices((prev) =>
@@ -2856,7 +2955,7 @@ export function MngWellDashboard() {
                                       );
                                       setBanner({
                                         type: "success",
-                                        text: "Invoice confirmed and marked sent.",
+                                        text: "Payment reference recorded and invoice confirmed.",
                                       });
                                     } catch (err) {
                                       setBanner({ type: "error", text: err.message });
@@ -2967,7 +3066,8 @@ export function MngWellDashboard() {
             <DialogActions sx={{ px: 3, pb: 2.5 }}>
               <Button
                 onClick={handleCloseUpload}
-                sx={{ textTransform: "none", color: "#747B89" }}
+                variant="outlined"
+                sx={cancelActionSx}
               >
                 Cancel
               </Button>
@@ -3118,7 +3218,7 @@ export function MngWellDashboard() {
                 {[
                   ["fullName", "Name"], ["dateOfBirth", "Date of birth"], ["age", "Age"],
                   ["address", "Address"], ["documentNumber", "Document number"], ["vehicleNumber", "Vehicle number"],
-                ].filter(([key]) => !uploadHiddenFields.includes(key) && ((DOC_TYPE_FIELDS[uploadType] || []).includes(key) || uploadExtraFields.includes(key))).map(([key, label]) => {
+                ].filter(([key]) => !uploadHiddenFields.includes(key) && ((DOC_TYPE_FIELDS[uploadType || "Other"] || []).includes(key) || uploadExtraFields.includes(key))).map(([key, label]) => {
                   const value = key === "fullName" ? uploadNameField : key === "address" ? uploadAddressField : uploadExtractedFields[key] ?? "";
                   return <div key={key} className="flex min-w-0 items-start gap-1">
                     <TextField label={label} size="small" fullWidth value={value} type={key === "dateOfBirth" ? "date" : "text"} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={value !== "" && value != null ? "Extracted — review or edit" : "Not found"} onChange={(e) => {
@@ -3143,7 +3243,7 @@ export function MngWellDashboard() {
                   {field.isNaming ? (
                     <Button type="button" disabled={!field.name.trim()} onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ flexShrink: 0, minWidth: "auto", mt: 0.5, textTransform: "none" }}>Continue</Button>
                   ) : (
-                    <Button type="button" onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ flexShrink: 0, minWidth: "auto", mt: 0.5, textTransform: "none" }}>Edit name</Button>
+                    <Button type="button" variant="outlined" onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ flexShrink: 0, minWidth: "auto", mt: 0.5, textTransform: "none", color: "#123B9B", borderColor: "#AFC4F5", backgroundColor: "#F1F5FF", "&:hover, &:focus-visible": { color: "#FFFFFF !important", borderColor: "#1557E8 !important", backgroundColor: "#1557E8 !important" } }}>Edit name</Button>
                   )}
                   <IconButton aria-label="Delete custom field" onClick={() => setUploadCustomFields((prev) => prev.filter((item) => item.id !== field.id))} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton>
                 </div>)}
@@ -3158,7 +3258,8 @@ export function MngWellDashboard() {
               <Button
                 onClick={handleCloseUpload}
                 disabled={uploadSaving}
-                sx={{ textTransform: "none", color: "#747B89" }}
+                variant="outlined"
+                sx={cancelActionSx}
               >
                 Cancel
               </Button>
@@ -3199,7 +3300,7 @@ export function MngWellDashboard() {
               })}
               {detailCustomFields.map((field, index) => <div key={field.id} className="col-span-full flex min-w-0 items-start gap-1">
                 <TextField label={field.isNaming ? "Field name" : field.name} size="small" fullWidth value={field.isNaming ? field.name : field.value} placeholder={field.isNaming ? "Enter detail name" : "Enter value"} onChange={(e) => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, [item.isNaming ? "name" : "value"]: e.target.value } : item))} />
-                {field.isNaming ? <Button size="small" disabled={!field.name.trim()} onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ mt: 0.5, textTransform: "none" }}>Continue</Button> : <Button size="small" onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ mt: 0.5, textTransform: "none" }}>Edit name</Button>}
+                {field.isNaming ? <Button size="small" disabled={!field.name.trim()} onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ mt: 0.5, textTransform: "none" }}>Continue</Button> : <Button size="small" variant="outlined" onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ mt: 0.5, textTransform: "none", color: "#123B9B", borderColor: "#AFC4F5", backgroundColor: "#F1F5FF", "&:hover, &:focus-visible": { color: "#FFFFFF !important", borderColor: "#1557E8 !important", backgroundColor: "#1557E8 !important" } }}>Edit name</Button>}
                 <IconButton aria-label="Delete detail field" onClick={() => setDetailCustomFields((prev) => prev.filter((item) => item.id !== field.id))} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton>
               </div>)}
               <Button className="sm:col-span-2" variant="outlined" onClick={() => setDetailCustomFields((prev) => [...prev, { id: `detail-${Date.now()}-${prev.length}`, name: "", value: "", isNaming: true }])} startIcon={<Plus className="h-4 w-4" />} sx={{ justifySelf: "start", textTransform: "none" }}>Add field</Button>
@@ -3217,7 +3318,7 @@ export function MngWellDashboard() {
       <Dialog open={Boolean(documentDeleteTarget)} onClose={() => !documentDeleting && setDocumentDeleteTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Delete document?</DialogTitle>
         <DialogContent><p className="text-sm leading-relaxed text-[#536078]">This permanently removes <strong>{documentDeleteTarget?.title}</strong> and its stored file.</p></DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setDocumentDeleteTarget(null)} disabled={documentDeleting} sx={{ textTransform: "none" }}>Cancel</Button><Button color="error" variant="contained" onClick={handleDeleteDocument} disabled={documentDeleting} disableElevation sx={{ textTransform: "none" }}>{documentDeleting ? "Deleting…" : "Delete document"}</Button></DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setDocumentDeleteTarget(null)} disabled={documentDeleting} variant="outlined" sx={cancelActionSx}>Cancel</Button><Button color="error" variant="contained" onClick={handleDeleteDocument} disabled={documentDeleting} disableElevation sx={{ textTransform: "none" }}>{documentDeleting ? "Deleting…" : "Delete document"}</Button></DialogActions>
       </Dialog>
 
       <Dialog open={Boolean(renameFolderTarget)} onClose={() => !folderRenaming && setRenameFolderTarget(null)} maxWidth="xs" fullWidth>
@@ -3228,7 +3329,7 @@ export function MngWellDashboard() {
             {renameFolderError && <Alert severity="error">{renameFolderError}</Alert>}
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
-            <Button type="button" onClick={() => setRenameFolderTarget(null)} disabled={folderRenaming} sx={{ textTransform: "none" }}>Cancel</Button>
+            <Button type="button" onClick={() => setRenameFolderTarget(null)} disabled={folderRenaming} variant="outlined" sx={cancelActionSx}>Cancel</Button>
             <Button type="submit" variant="contained" disabled={folderRenaming || !renameFolderName.trim()} disableElevation sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>{folderRenaming ? "Saving…" : "Save name"}</Button>
           </DialogActions>
         </form>
@@ -3242,7 +3343,7 @@ export function MngWellDashboard() {
           </p>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
-          <Button onClick={() => setDeleteFolderTarget(null)} disabled={folderDeleting} sx={{ textTransform: "none" }}>Cancel</Button>
+          <Button onClick={() => setDeleteFolderTarget(null)} disabled={folderDeleting} variant="outlined" sx={cancelActionSx}>Cancel</Button>
           <Button onClick={handleDeleteFolder} disabled={folderDeleting} color="error" variant="contained" disableElevation sx={{ textTransform: "none" }}>{folderDeleting ? "Removing…" : "Remove folder and documents"}</Button>
         </DialogActions>
       </Dialog>
@@ -3287,7 +3388,8 @@ export function MngWellDashboard() {
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button
               onClick={() => setRenewDoc(null)}
-              sx={{ textTransform: "none", color: "#747B89" }}
+              variant="outlined"
+              sx={cancelActionSx}
             >
               Cancel
             </Button>

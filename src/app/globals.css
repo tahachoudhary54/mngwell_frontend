@@ -80,3 +80,79 @@ body {
   pointer-events: none;
 }
 
+.resend-wave-button {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid #bfd3ff;
+  border-radius: 10px;
+  background: #eef3ff;
+  padding: 8px 12px;
+  color: #123b9b;
+  font-size: 14px;
+  font-weight: 600;
+  transition: color 450ms cubic-bezier(0.45, 0, 0.55, 1), border-color 450ms cubic-bezier(0.45, 0, 0.55, 1), background-color 450ms cubic-bezier(0.45, 0, 0.55, 1);
+}
+
+.resend-wave-button::before,
+.resend-wave-button::after {
+  position: absolute;
+  top: 102%;
+  z-index: 0;
+  width: 180%;
+  height: 420%;
+  border-radius: 42% 46% 40% 44%;
+  content: "";
+  pointer-events: none;
+  transition: transform 900ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.resend-wave-button::before {
+  left: -40%;
+  background: #1557e8;
+  transform: translate3d(-6%, 0, 0) rotate(-3deg);
+}
+
+.resend-wave-button::after {
+  left: -35%;
+  border-radius: 46% 38% 44% 40%;
+  background: #0d2e7a;
+  opacity: 0.4;
+  transform: translate3d(5%, 0, 0) rotate(3deg);
+  transition-duration: 1100ms;
+}
+
+.resend-wave-button > span {
+  position: relative;
+  z-index: 1;
+}
+
+.resend-wave-button:hover:not(:disabled),
+.resend-wave-button:focus-visible:not(:disabled) {
+  border-color: #1557e8;
+  background: #1557e8;
+  color: #fff;
+}
+
+.resend-wave-button:hover:not(:disabled)::before,
+.resend-wave-button:focus-visible:not(:disabled)::before {
+  transform: translate3d(0, -56%, 0) rotate(6deg);
+}
+
+.resend-wave-button:hover:not(:disabled)::after,
+.resend-wave-button:focus-visible:not(:disabled)::after {
+  transform: translate3d(-2%, -54%, 0) rotate(-5deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resend-wave-button,
+  .resend-wave-button::before,
+  .resend-wave-button::after {
+    transition: none;
+  }
+}
+

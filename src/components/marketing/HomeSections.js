@@ -26,6 +26,7 @@ import {
   Cpu,
   Clock,
   CheckCircle2,
+  CreditCard,
   Shield,
   Lock,
   KeyRound,
@@ -43,15 +44,19 @@ import {
   Wind,
   Utensils,
   ListChecks,
+  Search,
+  AlertTriangle,
+  ChevronRight,
 } from "lucide-react";
 import { gsap } from "@/lib/gsap";
 import { FaqAccordion } from "@/components/marketing/FaqAccordion";
+import { AboutOverview } from "@/components/marketing/AboutOverview";
 
 const HOMEPAGE_FAQ = [
   {
     question: "What is MngWell?",
     answer:
-      "MngWell is a simple app that keeps your important papers, home items, warranties, and due dates in one safe place.",
+      "MngWell is a simple app that helps organize important papers, home items, warranties, and due dates in one place.",
   },
   {
     question: "What documents can I save?",
@@ -66,7 +71,7 @@ const HOMEPAGE_FAQ = [
   {
     question: "How do reminders work?",
     answer:
-      "MngWell reminds you early—90, 30, and 7 days before a due date—so you never miss anything or rush at the last minute.",
+      "MngWell can send advance reminders based on the timing and channels selected for a record, helping you prepare before a due date.",
   },
   {
     question: "Can I track home appliances and vehicles?",
@@ -81,7 +86,7 @@ const HOMEPAGE_FAQ = [
   {
     question: "How is my information kept safe?",
     answer:
-      "Your files are kept private with a safe login, locked storage, and full control over what you save or delete.",
+      "Document APIs require sign-in and check account ownership. Uploaded files use Cloudinary's default delivery URLs, which may be opened by anyone who has the link. See the security FAQ for details.",
   },
   {
     question: "Can I manage family documents too?",
@@ -492,17 +497,19 @@ export function HomeSections() {
         // 3. Features Preview: Pinned horizontal scrolling showcase
         if (featuresPinRef.current && featuresTrackRef.current) {
           const track = featuresTrackRef.current;
-          const scrollWidth = track.scrollWidth - window.innerWidth + 120;
+          const getTravelDistance = () =>
+            Math.max(0, track.scrollWidth - window.innerWidth + 120);
           gsap.to(track, {
-            x: -Math.max(400, scrollWidth),
+            x: () => -getTravelDistance(),
             ease: "none",
             scrollTrigger: {
               trigger: featuresPinRef.current,
               start: "top top",
-              end: "+=3600",
+              end: () => `+=${getTravelDistance()}`,
               pin: true,
-              scrub: 1.5,
+              scrub: 0.9,
               anticipatePin: 1,
+              invalidateOnRefresh: true,
             },
           });
         }
@@ -842,22 +849,22 @@ export function HomeSections() {
             ref={introMockupRef}
             className="mt-10 overflow-hidden rounded-2xl border border-white/15 bg-white text-[#171C28] shadow-2xl will-change-transform"
           >
-            <div className="flex items-center justify-between border-b border-[#E7EAF0] bg-[#F8F9FC] px-5 py-3">
+            <div className="flex items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white px-4 py-2.5 sm:px-5">
               <div className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
                 <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
                 <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
               </div>
-              <div className="rounded-full border border-[#E7EAF0] bg-white px-4 py-1 text-xs text-[#747B89]">
-                app.mngwell.com/space
+              <div className="hidden rounded-full border border-[#E7EAF0] bg-[#F8F9FC] px-4 py-1 text-[10px] text-[#747B89] sm:block">
+                app.mngwell.com/dashboard
               </div>
-              <span className="text-xs font-medium text-[#1557E8]">Synced</span>
+              <span className="text-[10px] font-medium text-[#1557E8]">MngWell</span>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12">
-              <div className="border-b border-[#E7EAF0] bg-[#061331] p-6 text-white lg:col-span-3 lg:border-b-0 lg:border-r">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white p-1">
+            <div className="grid grid-cols-1 bg-[#F8F9FC] md:grid-cols-12">
+              <aside className="hidden bg-[#061331] py-4 pl-4 pr-0 text-white md:col-span-3 md:block lg:col-span-2 lg:py-5 lg:pl-5">
+                <div className="flex items-center gap-2.5 pr-4 lg:pr-5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-[#2868F5] bg-white p-1">
                     <img
                       src="/logo.png"
                       alt="MngWell"
@@ -866,100 +873,131 @@ export function HomeSections() {
                       className="h-full w-auto object-contain"
                     />
                   </div>
-                  <span className="text-sm font-bold">MngWell</span>
-                </div>
-                <div className="mt-6 space-y-1.5 text-sm">
-                  <div className="flex items-center gap-2.5 rounded-lg bg-[#1557E8] px-3 py-2 font-medium text-white">
-                    <LayoutGrid className="h-4.5 w-4.5" strokeWidth={1.75} />
-                    Home
-                  </div>
-                  <div className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300">
-                    <FileText className="h-4.5 w-4.5" strokeWidth={1.65} />
-                    Papers
-                  </div>
-                  <div className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300">
-                    <Package className="h-4.5 w-4.5" strokeWidth={1.65} />
-                    Things &amp; Warranties
-                  </div>
-                  <div className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300">
-                    <BellRing className="h-4.5 w-4.5" strokeWidth={1.65} />
-                    Reminders
-                  </div>
-                  <div className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300">
-                    <Sparkles className="h-4.5 w-4.5" strokeWidth={1.65} />
-                    Smart Helper
+                  <div className="min-w-0">
+                    <span className="block text-xs font-bold leading-tight">MngWell</span>
+                    <span className="mt-0.5 block text-[9px] leading-tight text-slate-400">Free Plan</span>
                   </div>
                 </div>
-              </div>
+                <nav aria-label="Dashboard preview navigation" className="mt-6 space-y-1.5 text-[9px] lg:mt-7 lg:text-[10px]">
+                  <div className="relative flex w-full items-center gap-2 px-2.5 py-2.5 font-semibold text-[#071A42]">
+                    <span className="pointer-events-none absolute inset-0 rounded-l-full bg-[#F8F9FC]">
+                      <svg viewBox="0 0 20 20" aria-hidden="true" className="absolute -top-4 right-0 hidden h-4 w-4 lg:block">
+                        <path d="M20 0v20H0c11.046 0 20-8.954 20-20Z" fill="#F8F9FC" />
+                      </svg>
+                      <svg viewBox="0 0 20 20" aria-hidden="true" className="absolute -bottom-4 right-0 hidden h-4 w-4 lg:block">
+                        <path d="M20 20V0H0c11.046 0 20 8.954 20 20Z" fill="#F8F9FC" />
+                      </svg>
+                    </span>
+                    <LayoutGrid className="relative z-10 h-3.5 w-3.5 shrink-0 text-[#1557E8]" strokeWidth={1.75} />
+                    <span className="relative z-10 whitespace-nowrap">Dashboard</span>
+                  </div>
+                  <div className="mr-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-full px-2.5 py-2.5 text-slate-300">
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
+                    <span className="whitespace-nowrap">Documents &amp; Folders</span>
+                  </div>
+                  <div className="mr-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-full px-2.5 py-2.5 text-slate-300">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
+                    <span className="whitespace-nowrap">Smart Helper</span>
+                  </div>
+                  <div className="mr-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-full px-2.5 py-2.5 text-slate-300">
+                    <BellRing className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
+                    <span className="whitespace-nowrap">Expiry &amp; Reminders</span>
+                  </div>
+                  <div className="mr-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-full px-2.5 py-2.5 text-slate-300">
+                    <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
+                    <span className="whitespace-nowrap">Renewal Help</span>
+                  </div>
+                  <div className="mr-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-full px-2.5 py-2.5 text-slate-300">
+                    <CreditCard className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
+                    <span className="whitespace-nowrap">Plans &amp; Invoices</span>
+                  </div>
+                </nav>
+                <div className="mt-5 border-t border-white/10 pr-4 pt-3 lg:pr-5">
+                  <div className="flex items-center gap-2 text-[9px] text-slate-300">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-[#8AB4FF]" />
+                    <span className="whitespace-nowrap">Privacy &amp; Data Controls</span>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-1 text-[8px] text-slate-400">
+                    <span className="truncate">user@mngwell.com</span>
+                    <span className="shrink-0 text-[#8AB4FF]">Sign Out</span>
+                  </div>
+                </div>
+              </aside>
 
-              <div className="p-6 sm:p-8 lg:col-span-9">
-                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E7EAF0] pb-5">
+              <main className="min-w-0 p-3 sm:p-4 md:col-span-9 lg:col-span-10 lg:p-5">
+                <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#E1E6EF] bg-white px-2.5 py-2 text-[10px] text-[#747B89]">
+                    <Search className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Search papers, folders, or policy numbers...</span>
+                  </div>
+                  <span className="hidden items-center gap-1 rounded-full border border-[#E1E6EF] bg-white px-2.5 py-2 text-[10px] font-semibold text-[#071A42] sm:inline-flex">
+                    <BellRing className="h-3.5 w-3.5 text-[#1557E8]" /> 1 alert
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-[#1557E8] px-2.5 py-2 text-[10px] font-semibold text-white">
+                    <UploadCloud className="h-3.5 w-3.5" /> Upload
+                  </span>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xl font-bold text-[#071A42]">
-                      Your Space at a Glance
-                    </h3>
-                    <p className="text-sm text-[#747B89]">
-                      12 saved items • 2 due soon
-                    </p>
+                    <h3 className="text-base font-bold tracking-tight text-[#071A42] sm:text-lg">Hi, Aarav Sharma!</h3>
+                    <p className="text-[10px] text-[#747B89] sm:text-xs">Your papers, due dates, and reminders in one place.</p>
                   </div>
-                  <Chip
-                    icon={<CheckCircle2 className="h-3.5 w-3.5 text-[#1557E8]" strokeWidth={1.75} />}
-                    label="Everything up to date"
-                    size="small"
-                    sx={{
-                      backgroundColor: "#EEF3FF",
-                      color: "#1557E8",
-                      fontWeight: 600,
-                      "& .MuiChip-icon": { ml: 0.75 },
-                    }}
-                  />
+                  <div className="grid w-full grid-cols-3 gap-2 sm:w-auto sm:min-w-[55%]">
+                    {[
+                      { label: "Upload Paper", icon: UploadCloud },
+                      { label: "My Folders", icon: FolderOpen },
+                      { label: "Ask Helper", icon: Sparkles },
+                    ].map(({ label, icon: Icon }) => (
+                      <div key={label} className="flex items-center justify-center gap-1.5 rounded-lg border border-[#E1E6EF] bg-white px-2 py-2 text-[9px] font-semibold text-[#071A42] sm:text-[10px]">
+                        <Icon className="h-3.5 w-3.5 text-[#1557E8]" /> {label}
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
-                <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-                  <div className="rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-4">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-medium text-[#747B89]">
-                        Next Renewal
-                      </p>
-                      <Car className="h-5 w-5 text-[#1557E8]" strokeWidth={1.75} />
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-12">
+                  <div className="rounded-xl border border-[#E1E6EF] bg-white p-3 sm:col-span-2 xl:col-span-4">
+                    <div className="mb-2 flex items-center justify-between">
+                      <h4 className="text-xs font-bold text-[#071A42]">Needs Attention</h4>
+                      <span className="text-[9px] font-semibold text-[#1557E8]">See all</span>
                     </div>
-                    <p className="mt-1.5 text-base font-bold text-[#071A42]">
-                      Car Insurance
-                    </p>
-                    <p className="mt-1 text-xs font-medium text-[#1557E8]">
-                      Due in 24 days • Checklist ready
-                    </p>
+                    <div className="flex items-center justify-between rounded-lg border border-[#E1E6EF] bg-[#F8F9FC] px-2.5 py-2 text-[10px]">
+                      <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#071A42]"><Clock className="h-3.5 w-3.5 shrink-0 text-[#1557E8]" /> <span className="truncate">Car Insurance Policy</span></span>
+                      <span className="shrink-0 font-semibold text-[#1557E8]">4d left</span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] font-semibold text-amber-900">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> 1 detail mismatch to review <ChevronRight className="ml-auto h-3.5 w-3.5" />
+                    </div>
                   </div>
-                  <div className="rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-4">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-medium text-[#747B89]">
-                        Travel ID
-                      </p>
-                      <Globe className="h-5 w-5 text-[#1557E8]" strokeWidth={1.75} />
+
+                  <div className="rounded-xl border border-[#E1E6EF] bg-white p-3 sm:col-span-1 xl:col-span-5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#071A42]"><CalendarClock className="h-3.5 w-3.5 text-[#1557E8]" /> December 2026</h4>
+                      <span className="text-[9px] font-semibold text-[#1557E8]">Renewal Help</span>
                     </div>
-                    <p className="mt-1.5 text-base font-bold text-[#071A42]">
-                      Passport
-                    </p>
-                    <p className="mt-1 text-xs text-[#747B89]">
-                      Valid until Oct 2031
-                    </p>
+                    <div className="grid grid-cols-7 gap-1 text-center text-[9px] text-[#747B89]">
+                      {["S", "M", "T", "W", "T", "F", "S"].map((day, index) => <span key={`${day}-${index}`} className="py-1 font-medium">{day}</span>)}
+                      {[null, null, ...Array.from({ length: 31 }, (_, index) => index + 1)].map((day, index) => (
+                        <span key={`date-${index}`} className={`rounded-md py-1 ${day === 12 ? "bg-[#071A42] font-semibold text-white" : day === 16 ? "bg-[#EEF3FF] font-semibold text-[#1557E8]" : "text-[#171C28]"}`}>{day || ""}</span>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex justify-between border-t border-[#E7EAF0] pt-2 text-[9px] text-[#747B89]"><span><b className="text-[#071A42]">1</b> due soon</span><span><b className="text-[#071A42]">2</b> up to date</span><span><b className="text-[#071A42]">0</b> expired</span></div>
                   </div>
-                  <div className="rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-4">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-medium text-[#747B89]">
-                        Home Item
-                      </p>
-                      <Utensils className="h-5 w-5 text-[#1557E8]" strokeWidth={1.75} />
+
+                  <div className="grid grid-cols-2 gap-2 sm:col-span-1 sm:grid-cols-1 xl:col-span-3">
+                    <div className="rounded-xl border border-[#E1E6EF] bg-white p-3">
+                      <h4 className="text-xs font-bold text-[#071A42]">Your Space</h4>
+                      <div className="mt-2 space-y-1 text-[9px] text-[#747B89]"><p className="flex justify-between">Folders <b className="text-[#071A42]">2</b></p><p className="flex justify-between">Saved papers <b className="text-[#071A42]">3</b></p><p className="flex justify-between">Plan <b className="text-[#1557E8]">Free Plan</b></p></div>
                     </div>
-                    <p className="mt-1.5 text-base font-bold text-[#071A42]">
-                      Kitchen Stove
-                    </p>
-                    <p className="mt-1 text-xs text-[#747B89]">
-                      5-year warranty • Bill saved
-                    </p>
+                    <div className="rounded-xl bg-[#071A42] p-3 text-white sm:mt-0">
+                      <h4 className="text-xs font-bold">Go Premium</h4>
+                      <p className="mt-1 text-[9px] leading-relaxed text-slate-300">Family folders and WhatsApp reminders.</p>
+                      <span className="mt-2 inline-flex items-center gap-1 text-[9px] font-semibold text-[#8AB4FF]">See Plans <ArrowRight className="h-3 w-3" /></span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </main>
             </div>
           </div>
         </div>
@@ -1377,7 +1415,7 @@ export function HomeSections() {
               </p>
               <Button
                 component={Link}
-                href="/about"
+                href="/#about-mngwell"
                 variant="outlined"
                 size="small"
                 endIcon={<ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />}
@@ -1398,7 +1436,7 @@ export function HomeSections() {
                   },
                 }}
               >
-                About us
+                About MngWell
               </Button>
             </div>
 
@@ -1430,8 +1468,8 @@ export function HomeSections() {
                       icon: Compass,
                     },
                     {
-                      title: "Private and Under Your Control",
-                      desc: "Your files stay private and only you can see them.",
+                      title: "Account-scoped records",
+                      desc: "Document and folder API requests are scoped to the signed-in account.",
                       icon: Lock,
                     },
                   ].map((item, idx) => {
@@ -1494,6 +1532,8 @@ export function HomeSections() {
         </div>
       </section>
 
+      <AboutOverview />
+
       {/* ------------------------------------------------------------------ */}
       {/* SECTION 7: PRIVACY AND SECURITY (SUBTLE PARALLAX)                  */}
       {/* ------------------------------------------------------------------ */}
@@ -1507,14 +1547,13 @@ export function HomeSections() {
             <div className="lg:col-span-5">
               <p className="inline-flex items-center gap-2 text-xs font-medium text-[#1557E8]">
                 <ShieldCheck className="h-4.5 w-4.5" strokeWidth={1.75} />
-                Privacy and safety
+                Privacy and data handling
               </p>
               <h2 className="mt-2 text-3xl font-bold tracking-[-0.025em] text-[#071A42] sm:text-4xl">
-                Your personal files stay safe and private.
+                Clear information about how records are handled.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-[#747B89]">
-                MngWell is made to keep your ID cards and family papers private
-                and safe.
+                Document APIs require sign-in and check account ownership. Files are uploaded to Cloudinary using its default delivery URLs; the current app does not enable authenticated file delivery.
               </p>
               <Button
                 component={Link}
@@ -1559,39 +1598,37 @@ export function HomeSections() {
                 <div className="flex items-center justify-between border-b border-[#E7EAF0] bg-[#F8F9FC] px-5 py-3">
                   <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#071A42]">
                     <ShieldCheck className="h-4.5 w-4.5 text-[#1557E8]" strokeWidth={1.75} />
-                    How we keep you safe
+                    What the current app does
                   </span>
-                  <span className="text-xs font-medium text-[#1557E8]">
-                    Private to you
-                  </span>
+                  <span className="text-xs font-medium text-[#747B89]">Implementation details</span>
                 </div>
 
                 <List disablePadding>
                   {[
                     {
                       icon: UserCheck,
-                      title: "Safe login",
-                      desc: "Only you can sign in to your account.",
+                      title: "Sign-in required",
+                      desc: "Document API routes require an authenticated account.",
                     },
                     {
                       icon: Lock,
-                      title: "Private file storage",
-                      desc: "Your files are kept separate from everyone else.",
+                      title: "Account-scoped records",
+                      desc: "Document and folder API queries filter by the signed-in account.",
                     },
                     {
                       icon: Shield,
-                      title: "Protected transfers",
-                      desc: "Your files are protected whenever you upload or view them.",
+                      title: "Cloud file links",
+                      desc: "Cloudinary's default delivery URLs are used; authenticated file delivery is not enabled by the current app.",
                     },
                     {
                       icon: KeyRound,
-                      title: "You are in control",
-                      desc: "You can add, edit, or delete your files anytime.",
+                      title: "Record controls",
+                      desc: "The workspace provides controls to review, edit, and delete records.",
                     },
                     {
                       icon: Eye,
-                      title: "Your data stays yours",
-                      desc: "We never sell or share your files with anyone.",
+                      title: "OCR and Smart Helper",
+                      desc: "OCR runs in the browser; the current Smart Helper uses saved record metadata and does not call an external AI model.",
                     },
                   ].map((item, idx) => {
                     const Icon = item.icon;
@@ -1660,8 +1697,8 @@ export function HomeSections() {
                 Answers to common questions.
               </h2>
               <p className="mt-4 text-sm leading-relaxed text-[#747B89]">
-                Everything you need to know about saving papers, tracking due
-                dates, and keeping your family files safe.
+                Answers about organizing records, tracking due dates, and how
+                MngWell currently handles file access.
               </p>
               <Button
                 component={Link}

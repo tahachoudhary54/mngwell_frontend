@@ -56,9 +56,9 @@ const ALL_FAQS = [
   },
   {
     category: "AI and OCR",
-    question: "How does AI document scanning work?",
+    question: "How does document scanning work?",
     answer:
-      "When you upload a PDF or image, MngWell scans the document and extracts key fields such as dates, policy numbers, and issuing details for your review.",
+      "When you choose a PDF or image, OCR runs in your browser using Tesseract.js and PDF.js to read text and suggest details such as dates or reference numbers for your review. Results can vary with image quality and document layout.",
   },
   {
     category: "AI and OCR",
@@ -92,15 +92,33 @@ const ALL_FAQS = [
   },
   {
     category: "Security and Privacy",
-    question: "How is my information protected?",
+    question: "How does MngWell protect my personal documents?",
     answer:
-      "MngWell uses secure authentication, private document storage, encrypted data transmission, and user-controlled access.",
+      "The document API requires sign-in and scopes document operations to the signed-in account. Files are uploaded to Cloudinary with its default delivery settings; the current app does not enable authenticated file delivery, so anyone who has a file URL may be able to open that file. The current implementation does not provide end-to-end encryption.",
   },
   {
     category: "Security and Privacy",
-    question: "Is my personal data shared or sold?",
+    question: "Can another MngWell user access my records?",
     answer:
-      "No. Your personal documents and records are never sold or used for third-party advertising.",
+      "The document and folder API checks account ownership, so another signed-in user cannot use those routes to retrieve your records. File delivery uses Cloudinary's default URLs, however, and a person with a file URL may be able to open it.",
+  },
+  {
+    category: "Security and Privacy",
+    question: "Can MngWell administrators view my uploaded documents?",
+    answer:
+      "The current MngWell workspace does not include an administrator document-browsing screen. Uploaded files are stored in Cloudinary, where people with access to the associated Cloudinary account may be able to manage or view those assets. The app does not provide an audited support-access workflow.",
+  },
+  {
+    category: "Security and Privacy",
+    question: "Does MngWell use my documents to train AI models?",
+    answer:
+      "The current app runs OCR in your browser and its Smart Helper answers from saved record metadata; the code does not send documents to an external AI model for training. Files are uploaded to Cloudinary for storage, and its terms govern the provider's processing.",
+  },
+  {
+    category: "Security and Privacy",
+    question: "Does MngWell sell my personal data or use it for advertising?",
+    answer:
+      "The current application code contains no advertising or data-sale integration. Files are uploaded to Cloudinary for storage, so the provider processes them under its service terms; the code alone cannot make broader contractual promises about provider data use.",
   },
 ];
 

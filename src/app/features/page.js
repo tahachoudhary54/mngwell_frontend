@@ -20,7 +20,7 @@ import { SectionReveal } from "@/components/marketing/SectionReveal";
 export const metadata = {
   title: "Features — MngWell",
   description:
-    "Explore MngWell capabilities in a horizontal chapter showcase: Document Management, AI OCR, Smart Reminders, Renewal Guidance, Asset Management, Warranty & Maintenance, and AI Personal Assistant.",
+    "Explore MngWell document management, browser-based OCR, reminders, renewal guidance, asset and warranty tracking, and the Smart Helper.",
 };
 
 export default function FeaturesPage() {
@@ -108,7 +108,7 @@ export default function FeaturesPage() {
                         href: "#document-management",
                         num: "01",
                         icon: FileText,
-                        title: "Documents & AI OCR",
+                        title: "Documents & OCR",
                         desc: "Structured vault with instant field extraction",
                       },
                       {
@@ -129,7 +129,7 @@ export default function FeaturesPage() {
                         href: "#ai-assistant",
                         num: "07",
                         icon: Sparkles,
-                        title: "AI Personal Assistant",
+                        title: "Smart Helper",
                         desc: "Ask questions across your saved records",
                       },
                     ].map((item, idx) => {
@@ -272,7 +272,7 @@ export default function FeaturesPage() {
                       },
                       {
                         icon: Sparkles,
-                        title: "AI personal assistant",
+                        title: "Smart Helper",
                         desc: "Ask questions and get clear renewal next steps",
                       },
                     ].map((item, idx) => {
