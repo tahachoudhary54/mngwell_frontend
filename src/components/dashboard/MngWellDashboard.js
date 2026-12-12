@@ -146,6 +146,18 @@ function detectCrossDocMismatches(documents) {
   return mismatches;
 }
 
+function loadRazorpayCheckout() {
+  if (window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 export function MngWellDashboard() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("dashboard");
@@ -1145,6 +1157,60 @@ export function MngWellDashboard() {
     setPlanNotice(null);
     setPlanLoading(true);
     try {
+      if (targetPlan === "premium") {
+        if (!authUser) {
+          setPlanNotice({ type: "error", text: "Sign in to purchase the Premium Plan." });
+          return;
+        }
+
+        const order = await apiFetch("/api/plans/create-order", {
+          method: "POST",
+          body: JSON.stringify({ planId: "premium" }),
+        });
+        setInvoices((prev) => [order.invoice, ...prev.filter((invoice) => String(invoice._id) !== String(order.invoice._id))]);
+
+        const loaded = await loadRazorpayCheckout();
+        if (!loaded || !window.Razorpay) {
+          throw new Error("Razorpay Checkout could not be loaded. Check your connection and try again.");
+        }
+
+        const checkout = new window.Razorpay({
+          key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || order.key_id,
+          order_id: order.order_id,
+          amount: order.amount,
+          currency: order.currency,
+          name: "MngWell",
+          description: "Premium Plan",
+          prefill: { name: authUser.name, email: authUser.email },
+          theme: { color: "#1557E8" },
+          modal: {
+            ondismiss: () => setPlanNotice({ type: "info", text: "Checkout closed. You can try the payment again anytime." }),
+          },
+          handler: async (paymentResult) => {
+            setPlanLoading(true);
+            try {
+              const verified = await apiFetch("/api/plans/verify-payment", {
+                method: "POST",
+                body: JSON.stringify(paymentResult),
+              });
+              setInvoices((prev) => [verified.invoice, ...prev.filter((invoice) => String(invoice._id) !== String(verified.invoice._id))]);
+              setPlanId(verified.planId);
+              setAuthUser((user) => user ? { ...user, planId: verified.planId } : user);
+              setPlanNotice({ type: "success", text: "Payment verified. Premium Plan is now active." });
+            } catch (error) {
+              setPlanNotice({ type: "error", text: error.message || "We could not verify the payment. Please contact support before trying again." });
+            } finally {
+              setPlanLoading(false);
+            }
+          },
+        });
+        checkout.on("payment.failed", (event) => {
+          setPlanNotice({ type: "error", text: event?.error?.description || "Payment failed. Please try again." });
+        });
+        checkout.open();
+        return;
+      }
+
       if (authUser) {
         const res = await apiFetch("/api/plans/select", {
           method: "POST",
@@ -2686,16 +2752,10 @@ export function MngWellDashboard() {
                   {[planCatalog.free || PLANS_CONFIG.free, planCatalog.premium || PLANS_CONFIG.premium].filter((plan) => plan.enabled !== false).map((plan) => {
                     const isActive = planId === plan.id;
                     const isPremium = plan.id === "premium";
-                    const hasPendingPremium =
-                      isPremium &&
-                      !isActive &&
-                      invoices.some(
-                        (inv) =>
-                          (inv.planId === "premium" ||
-                            inv.plan === "Premium Plan") &&
-                          (inv.paymentStatus === "pending" ||
-                            inv.status === "Pending admin confirmation")
-                      );
+                    const configuredPrice = Number(plan.price);
+                    const planPriceLabel = isPremium && Number.isFinite(configuredPrice) && configuredPrice > 0
+                      ? `₹${configuredPrice.toFixed(2)}${plan.billingPeriod ? ` / ${plan.billingPeriod}` : ""}`
+                      : plan.priceLabel;
                     return (
                       <Paper
                         key={plan.id}
@@ -2743,7 +2803,7 @@ export function MngWellDashboard() {
                               isPremium ? "text-slate-300" : "text-[#747B89]"
                             }`}
                           >
-                            {plan.priceLabel}
+                            {planPriceLabel}
                           </p>
                           <p
                             className={`mt-3 text-sm ${
@@ -2773,8 +2833,8 @@ export function MngWellDashboard() {
                           fullWidth
                           variant={isPremium ? "contained" : "outlined"}
                           disableElevation
-                          disabled={planLoading || hasPendingPremium}
-                          aria-disabled={isActive || planLoading || hasPendingPremium}
+                          disabled={planLoading}
+                          aria-disabled={isActive || planLoading}
                           onClick={() => {
                             if (!isActive) handleSelectPlan(plan.id);
                           }}
@@ -2812,10 +2872,10 @@ export function MngWellDashboard() {
                         >
                           {isActive
                             ? "Current Plan"
-                            : hasPendingPremium
-                            ? "Request Sent (Pending Admin Confirmation)"
                             : planLoading
                             ? "Updating..."
+                            : isPremium
+                            ? "Pay & Activate Premium"
                             : `Select ${plan.name}`}
                         </Button>
                       </Paper>
@@ -2853,7 +2913,7 @@ export function MngWellDashboard() {
                         const invPlan = inv.plan || (inv.planId === "premium" ? "Premium Plan" : "Free Plan");
                         const invDate = inv.date || (inv.createdAt || "").slice(0, 10);
                         const invDelivery = inv.delivery || inv.deliveryStatus || "not_sent";
-                        const invStatus = inv.status || inv.paymentStatus || "pending";
+                        const invStatus = inv.paymentStatus || inv.status || "pending";
                         return (
                           <div
                             key={invId}
