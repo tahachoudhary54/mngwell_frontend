@@ -18,6 +18,7 @@ import MenuItem from "@mui/material/MenuItem";
 import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Alert from "@mui/material/Alert";
+import Snackbar from "@mui/material/Snackbar";
 import LinearProgress from "@mui/material/LinearProgress";
 import IconButton from "@mui/material/IconButton";
 import Divider from "@mui/material/Divider";
@@ -25,6 +26,7 @@ import {
   LayoutGrid,
   FolderOpen,
   Sparkles,
+  Bell,
   BellRing,
   Compass,
   CreditCard,
@@ -78,6 +80,7 @@ const NAV_ITEMS = [
   { id: "documents", label: "Documents & Folders", icon: FolderOpen },
   { id: "assistant", label: "Smart Helper", icon: Sparkles },
   { id: "reminders", label: "Expiry & Reminders", icon: BellRing },
+  { id: "notifications", label: "Notifications", icon: Bell },
   { id: "renewal", label: "Renewal Help", icon: Compass },
   { id: "plans", label: "Plans & Invoices", icon: CreditCard },
 ];
@@ -245,6 +248,7 @@ export function MngWellDashboard() {
   const [planLoading, setPlanLoading] = useState(false);
   const [planNotice, setPlanNotice] = useState(null);
   const [websiteReminders, setWebsiteReminders] = useState([]);
+  const [renewalToast, setRenewalToast] = useState("");
   const websiteReminderIdsRef = useRef(null);
 
   useEffect(() => {
@@ -304,6 +308,7 @@ export function MngWellDashboard() {
         websiteReminderIdsRef.current = new Set(dueWebsiteReminders.map((reminder) => reminder.id));
         if (dueWebsiteReminders.length) {
           const firstReminder = dueWebsiteReminders[0];
+          setRenewalToast(`${firstReminder.title} expires ${firstReminder.daysLeft === 0 ? "today" : `in ${firstReminder.daysLeft} day${firstReminder.daysLeft === 1 ? "" : "s"}`}.`);
           setBanner({
             type: "warning",
             text: `Renewal reminder: "${firstReminder.title}" is due ${firstReminder.daysLeft === 0 ? "today" : `in ${firstReminder.daysLeft} day${firstReminder.daysLeft === 1 ? "" : "s"}`}.${dueWebsiteReminders.length > 1 ? ` ${dueWebsiteReminders.length - 1} more reminder${dueWebsiteReminders.length > 2 ? "s" : ""} also due.` : ""}`,
@@ -594,6 +599,9 @@ export function MngWellDashboard() {
       setDocuments((prev) => prev.map((doc) => doc.id === detailDoc.id ? updated : doc));
       const currentWebsiteReminders = await refreshWebsiteReminders();
       const reminderDue = currentWebsiteReminders.find((reminder) => reminder.id === detailDoc.id);
+      if (reminderDue) {
+        setRenewalToast(`${updated.title} expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.`);
+      }
       setBanner(reminderDue
         ? { type: "warning", text: `Website renewal reminder: "${updated.title}" expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.` }
         : { type: "success", text: `Details for "${updated.title}" saved.` });
@@ -945,6 +953,9 @@ export function MngWellDashboard() {
     );
     const currentWebsiteReminders = await refreshWebsiteReminders();
     const reminderDue = currentWebsiteReminders.find((reminder) => reminder.id === docId);
+    if (reminderDue) {
+      setRenewalToast(`${reminderDue.title} expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.`);
+    }
     setBanner(reminderDue
       ? { type: "warning", text: `Website renewal reminder: "${reminderDue.title}" expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.` }
       : { type: "success", text: "Expiry date confirmed and reminders updated." });
@@ -991,6 +1002,7 @@ export function MngWellDashboard() {
         const newlyDue = reminders.filter((reminder) => !previousIds.has(reminder.id));
         if (newlyDue.length) {
           const first = newlyDue[0];
+          setRenewalToast(`${first.title} expires ${first.daysLeft === 0 ? "today" : `in ${first.daysLeft} day${first.daysLeft === 1 ? "" : "s"}`}.`);
           setBanner({
             type: "warning",
             text: `Renewal reminder: "${first.title}" is due ${first.daysLeft === 0 ? "today" : `in ${first.daysLeft} day${first.daysLeft === 1 ? "" : "s"}`}.${newlyDue.length > 1 ? ` ${newlyDue.length - 1} more reminder${newlyDue.length > 2 ? "s" : ""} also due.` : ""}`,
@@ -1449,7 +1461,12 @@ export function MngWellDashboard() {
                   }`}
                   strokeWidth={1.85}
                 />
-                <span className="relative z-10">{item.label}</span>
+                <span className="relative z-10 flex-1">{item.label}</span>
+                {item.id === "notifications" && websiteReminders.length > 0 && (
+                  <span className="relative z-10 min-w-5 rounded-full bg-[#FDE8E7] px-1.5 py-0.5 text-center text-[10px] font-bold text-[#B42318]">
+                    {websiteReminders.length}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1553,7 +1570,7 @@ export function MngWellDashboard() {
                 size="small"
                 onClick={async () => {
                   await refreshWebsiteReminders();
-                  setActiveTab("reminders");
+                  setActiveTab("notifications");
                 }}
                 startIcon={<BellRing className="h-4 w-4 text-current" />}
                 sx={{
@@ -2516,6 +2533,81 @@ export function MngWellDashboard() {
                     </form>
                   </div>
                 </Paper>
+              </div>
+            )}
+
+            {activeTab === "notifications" && (
+              <div className="mx-auto w-full max-w-4xl space-y-5">
+                <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#DCE6FA] pb-4">
+                  <div>
+                    <h1 className="text-2xl font-bold text-[#071A42]">Notifications</h1>
+                    <p className="mt-1 text-sm text-[#536078]">Renewal reminders and important MngWell updates appear here.</p>
+                  </div>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    startIcon={<RefreshCw className="h-4 w-4" />}
+                    onClick={refreshWebsiteReminders}
+                    sx={{ borderColor: "#AFC4F5", color: "#123B9B", textTransform: "none", fontWeight: 700 }}
+                  >
+                    Refresh
+                  </Button>
+                </div>
+
+                {websiteReminders.length > 0 && (
+                  <section aria-labelledby="notification-renewals" className="space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 id="notification-renewals" className="text-lg font-bold text-[#071A42]">Renewal reminders</h2>
+                      <span className="rounded-full bg-[#FDE8E7] px-3 py-1 text-xs font-bold text-[#B42318]">{websiteReminders.length} due</span>
+                    </div>
+                    {websiteReminders.map((reminder) => (
+                      <article key={reminder.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#F5B7B3] bg-[#FFF8F7] p-4 sm:p-5">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#FDE8E7] text-[#B42318]"><BellRing className="h-5 w-5" /></span>
+                          <div className="min-w-0">
+                            <h3 className="truncate font-bold text-[#071A42]">{reminder.title}</h3>
+                            <p className="mt-1 text-sm font-semibold text-[#8F1D18]">
+                              {reminder.daysLeft === 0 ? "Expires today" : `Expires in ${reminder.daysLeft} day${reminder.daysLeft === 1 ? "" : "s"}`} · {reminder.expiryDate}
+                            </p>
+                            <p className="mt-1 text-xs text-[#536078]">Your {reminder.scheduledDay}-day website reminder is due.</p>
+                          </div>
+                        </div>
+                        <Button size="small" variant="outlined" onClick={() => jumpToDocument(reminder.id)} sx={{ borderColor: "#E4A29D", color: "#8F1D18", textTransform: "none", fontWeight: 700, whiteSpace: "nowrap", "&:hover": { borderColor: "#B42318", backgroundColor: "#FFF1F0" } }}>
+                          View paper
+                        </Button>
+                      </article>
+                    ))}
+                  </section>
+                )}
+
+                {platformAnnouncements.length > 0 && (
+                  <section aria-labelledby="notification-updates" className="space-y-3">
+                    <h2 id="notification-updates" className="text-lg font-bold text-[#071A42]">Platform updates</h2>
+                    {platformAnnouncements.map((item) => (
+                      <article key={item._id} className="rounded-2xl border border-[#C9D8FB] bg-[#F5F8FF] p-4 sm:p-5">
+                        <div className="flex items-start gap-3">
+                          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#E7EEFF] text-[#1557E8]"><Bell className="h-5 w-5" /></span>
+                          <div className="min-w-0">
+                            <h3 className="font-bold text-[#071A42]">{item.title}</h3>
+                            <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-[#344D7A]">{item.message}</p>
+                            <p className="mt-2 text-xs font-medium text-[#536078]">{new Date(item.publishedAt).toLocaleDateString()}</p>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </section>
+                )}
+
+                {websiteReminders.length === 0 && platformAnnouncements.length === 0 && (
+                  <Paper elevation={0} sx={{ border: "1px solid #DCE6FA", borderRadius: 4, backgroundColor: "#FFFFFF", p: { xs: 4, sm: 7 }, textAlign: "center" }}>
+                    <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#EEF3FF] text-[#1557E8]"><Bell className="h-7 w-7" /></span>
+                    <h2 className="mt-4 text-lg font-bold text-[#071A42]">You’re all caught up</h2>
+                    <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-[#536078]">When a selected renewal reminder is due or there’s a platform update, it will show up here.</p>
+                    <Button variant="contained" disableElevation onClick={() => setActiveTab("reminders")} sx={{ mt: 2.5, backgroundColor: "#1557E8", textTransform: "none", fontWeight: 700 }}>
+                      Review reminder settings
+                    </Button>
+                  </Paper>
+                )}
               </div>
             )}
 
@@ -3673,6 +3765,36 @@ export function MngWellDashboard() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <Snackbar
+        open={Boolean(renewalToast)}
+        autoHideDuration={9000}
+        onClose={() => setRenewalToast("")}
+        anchorOrigin={{ vertical: "top", horizontal: "right" }}
+        sx={{ zIndex: 1600, mt: { xs: 8, sm: 9 }, mr: { xs: 1, sm: 2 } }}
+      >
+        <Alert
+          severity="warning"
+          variant="filled"
+          onClose={() => setRenewalToast("")}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => {
+                setRenewalToast("");
+                setActiveTab("notifications");
+              }}
+              sx={{ textTransform: "none", fontWeight: 700, whiteSpace: "nowrap" }}
+            >
+              View reminders
+            </Button>
+          }
+          sx={{ width: "min(560px, calc(100vw - 24px))", alignItems: "center", fontWeight: 600 }}
+        >
+          Renewal reminder: {renewalToast}
+        </Alert>
+      </Snackbar>
     </div>
   );
 }
