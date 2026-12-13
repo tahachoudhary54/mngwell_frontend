@@ -177,6 +177,8 @@ export function MngWellDashboard() {
   // Folders & Documents state (starts empty so empty states are helpful & honest)
   const [folders, setFolders] = useState([]);
   const [documents, setDocuments] = useState([]);
+  const [reminderDrafts, setReminderDrafts] = useState({});
+  const [savingReminderId, setSavingReminderId] = useState(null);
   const [selectedFolderId, setSelectedFolderId] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedDocId, setHighlightedDocId] = useState(null);
@@ -242,6 +244,8 @@ export function MngWellDashboard() {
   const [banner, setBanner] = useState(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [planNotice, setPlanNotice] = useState(null);
+  const [websiteReminders, setWebsiteReminders] = useState([]);
+  const websiteReminderIdsRef = useRef(null);
 
   useEffect(() => {
     const token = getToken();
@@ -295,6 +299,16 @@ export function MngWellDashboard() {
         }
         if (guidesRes.guides?.length) setRenewalGuides(guidesRes.guides);
         setPlatformAnnouncements(announcementsRes.announcements || []);
+        const dueWebsiteReminders = announcementsRes.expiryReminders || [];
+        setWebsiteReminders(dueWebsiteReminders);
+        websiteReminderIdsRef.current = new Set(dueWebsiteReminders.map((reminder) => reminder.id));
+        if (dueWebsiteReminders.length) {
+          const firstReminder = dueWebsiteReminders[0];
+          setBanner({
+            type: "warning",
+            text: `Renewal reminder: "${firstReminder.title}" is due ${firstReminder.daysLeft === 0 ? "today" : `in ${firstReminder.daysLeft} day${firstReminder.daysLeft === 1 ? "" : "s"}`}.${dueWebsiteReminders.length > 1 ? ` ${dueWebsiteReminders.length - 1} more reminder${dueWebsiteReminders.length > 2 ? "s" : ""} also due.` : ""}`,
+          });
+        }
 
         if (me.user.role === "admin") {
           const adminRes = await apiFetch("/api/plans/admin/invoices");
@@ -391,15 +405,14 @@ export function MngWellDashboard() {
     });
     const firstDay = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const expiryDays = new Set(
-      activeDocs
-        .filter((d) => {
-          if (!d.expiryDate) return false;
-          const dt = new Date(d.expiryDate);
-          return dt.getFullYear() === year && dt.getMonth() === month;
-        })
-        .map((d) => new Date(d.expiryDate).getDate())
-    );
+    const expiryDays = new Map();
+    activeDocs.forEach((doc) => {
+      if (!doc.expiryDate) return;
+      const expiry = new Date(doc.expiryDate);
+      if (expiry.getFullYear() !== year || expiry.getMonth() !== month) return;
+      const day = expiry.getDate();
+      expiryDays.set(day, [...(expiryDays.get(day) || []), doc.title]);
+    });
     return {
       monthLabel,
       firstDay,
@@ -579,8 +592,13 @@ export function MngWellDashboard() {
         };
       }
       setDocuments((prev) => prev.map((doc) => doc.id === detailDoc.id ? updated : doc));
-      setDetailDoc(updated);
-      setBanner({ type: "success", text: `Details for "${updated.title}" saved.` });
+      const currentWebsiteReminders = await refreshWebsiteReminders();
+      const reminderDue = currentWebsiteReminders.find((reminder) => reminder.id === detailDoc.id);
+      setBanner(reminderDue
+        ? { type: "warning", text: `Website renewal reminder: "${updated.title}" expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.` }
+        : { type: "success", text: `Details for "${updated.title}" saved.` });
+      setDetailDoc(null);
+      setActiveTab("documents");
     } catch (err) {
       setDetailError(err.message || "Could not save document details.");
     } finally {
@@ -836,6 +854,12 @@ export function MngWellDashboard() {
         setBanner({
           type: "success",
           text: `"${savedDoc.title}" saved${savedDoc.fileUrl ? " to Cloudinary" : ""}.`,
+          actionLabel: "Save the reminder",
+          onAction: async () => {
+            await refreshWebsiteReminders();
+            setActiveTab("reminders");
+            setBanner(null);
+          },
         });
       } catch (err) {
         setUploadError(err.message);
@@ -886,6 +910,12 @@ export function MngWellDashboard() {
           ? "Expiry reminders are scheduled."
           : "Please confirm its expiry date to schedule reminders."
       }`,
+      actionLabel: "Save the reminder",
+      onAction: async () => {
+        await refreshWebsiteReminders();
+        setActiveTab("reminders");
+        setBanner(null);
+      },
     });
   };
 
@@ -913,42 +943,28 @@ export function MngWellDashboard() {
           : d
       )
     );
-    setBanner({
-      type: "success",
-      text: "Expiry date confirmed and reminders updated.",
-    });
+    const currentWebsiteReminders = await refreshWebsiteReminders();
+    const reminderDue = currentWebsiteReminders.find((reminder) => reminder.id === docId);
+    setBanner(reminderDue
+      ? { type: "warning", text: `Website renewal reminder: "${reminderDue.title}" expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.` }
+      : { type: "success", text: "Expiry date confirmed and reminders updated." });
   };
 
-  const handleToggleReminderDay = async (docId, day) => {
+  const handleToggleReminderDay = (docId, day) => {
     const target = documents.find((d) => d.id === docId);
     if (!target) return;
-    const exists = target.reminders.days.includes(day);
-    const nextDays = exists
-      ? target.reminders.days.filter((x) => x !== day)
-      : [...target.reminders.days, day].sort((a, b) => b - a);
-
-    if (authUser) {
-      try {
-        await apiFetch(`/api/documents/${docId}/reminders`, {
-          method: "PATCH",
-          body: JSON.stringify({ days: nextDays }),
-        });
-      } catch (err) {
-        setBanner({ type: "error", text: err.message });
-        return;
-      }
-    }
-
-    setDocuments((prev) =>
-      prev.map((d) =>
-        d.id === docId
-          ? { ...d, reminders: { ...d.reminders, days: nextDays } }
-          : d
-      )
-    );
+    const current = reminderDrafts[docId] || target.reminders;
+    const days = current.days || [];
+    const nextDays = days.includes(day)
+      ? days.filter((x) => x !== day)
+      : [...days, day].sort((a, b) => b - a);
+    setReminderDrafts((prev) => ({
+      ...prev,
+      [docId]: { ...current, days: nextDays },
+    }));
   };
 
-  const handleToggleChannel = async (docId, channel) => {
+  const handleToggleChannel = (docId, channel) => {
     if (channel === "whatsapp" && !currentPlan.whatsappAllowed) {
       setBanner({
         type: "warning",
@@ -958,27 +974,81 @@ export function MngWellDashboard() {
     }
     const target = documents.find((d) => d.id === docId);
     if (!target) return;
-    const nextVal = !target.reminders[channel];
+    const current = reminderDrafts[docId] || target.reminders;
+    setReminderDrafts((prev) => ({
+      ...prev,
+      [docId]: { ...current, [channel]: !current[channel] },
+    }));
+  };
 
-    if (authUser) {
-      try {
+  const refreshWebsiteReminders = async () => {
+    if (!getToken()) return;
+    try {
+      const response = await apiFetch("/api/notifications");
+      const reminders = response.expiryReminders || [];
+      const previousIds = websiteReminderIdsRef.current;
+      if (previousIds) {
+        const newlyDue = reminders.filter((reminder) => !previousIds.has(reminder.id));
+        if (newlyDue.length) {
+          const first = newlyDue[0];
+          setBanner({
+            type: "warning",
+            text: `Renewal reminder: "${first.title}" is due ${first.daysLeft === 0 ? "today" : `in ${first.daysLeft} day${first.daysLeft === 1 ? "" : "s"}`}.${newlyDue.length > 1 ? ` ${newlyDue.length - 1} more reminder${newlyDue.length > 2 ? "s" : ""} also due.` : ""}`,
+          });
+        }
+      }
+      websiteReminderIdsRef.current = new Set(reminders.map((reminder) => reminder.id));
+      setWebsiteReminders(reminders);
+      return reminders;
+    } catch {
+      // Keep the current page usable if notification refresh is temporarily unavailable.
+      return [];
+    }
+  };
+
+  useEffect(() => {
+    if (!authUser) return undefined;
+    const refreshOnFocus = () => refreshWebsiteReminders();
+    const interval = window.setInterval(refreshOnFocus, 60_000);
+    window.addEventListener("focus", refreshOnFocus);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshOnFocus);
+    };
+  }, [authUser]);
+
+  const handleSaveReminderSettings = async (docId) => {
+    const target = documents.find((d) => d.id === docId);
+    const draft = reminderDrafts[docId];
+    if (!target || !draft || savingReminderId) return;
+    setSavingReminderId(docId);
+    try {
+      if (authUser && /^[a-f\d]{24}$/i.test(String(docId))) {
         await apiFetch(`/api/documents/${docId}/reminders`, {
           method: "PATCH",
-          body: JSON.stringify({ [channel]: nextVal }),
+          body: JSON.stringify({
+            days: draft.days || [],
+            email: Boolean(draft.email),
+            inApp: Boolean(draft.inApp),
+            whatsapp: Boolean(draft.whatsapp),
+          }),
         });
-      } catch (err) {
-        setBanner({ type: "error", text: err.message });
-        return;
+        await refreshWebsiteReminders();
       }
+      setDocuments((prev) => prev.map((d) =>
+        d.id === docId ? { ...d, reminders: { ...d.reminders, ...draft } } : d
+      ));
+      setReminderDrafts((prev) => {
+        const next = { ...prev };
+        delete next[docId];
+        return next;
+      });
+      setBanner({ type: "success", text: "Reminder settings saved." });
+    } catch (err) {
+      setBanner({ type: "error", text: err.message });
+    } finally {
+      setSavingReminderId(null);
     }
-
-    setDocuments((prev) =>
-      prev.map((d) =>
-        d.id === docId
-          ? { ...d, reminders: { ...d.reminders, [channel]: nextVal } }
-          : d
-      )
-    );
   };
 
   const handleCompleteRenewal = async (e) => {
@@ -1481,7 +1551,10 @@ export function MngWellDashboard() {
               <Button
                 variant="outlined"
                 size="small"
-                onClick={() => setActiveTab("reminders")}
+                onClick={async () => {
+                  await refreshWebsiteReminders();
+                  setActiveTab("reminders");
+                }}
                 startIcon={<BellRing className="h-4 w-4 text-current" />}
                 sx={{
                   borderColor: "#E7EAF0",
@@ -1511,7 +1584,7 @@ export function MngWellDashboard() {
                 }}
               >
                 <span className="tabular-nums">
-                  {expiredDocs.length + dueSoonDocs.length} Alerts
+                  {websiteReminders.length} Alerts
                 </span>
               </Button>
 
@@ -1546,7 +1619,27 @@ export function MngWellDashboard() {
                 onClose={() => setBanner(null)}
                 sx={{ borderRadius: 2.5 }}
               >
-                {banner.text}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span>{banner.text}</span>
+                  {banner.actionLabel && (
+                    <Button
+                      size="small"
+                      variant="contained"
+                      disableElevation
+                      onClick={banner.onAction}
+                      sx={{
+                        backgroundColor: "#1557E8",
+                        color: "#FFFFFF",
+                        textTransform: "none",
+                        fontWeight: 700,
+                        whiteSpace: "nowrap",
+                        "&:hover": { backgroundColor: "#0E45C4" },
+                      }}
+                    >
+                      {banner.actionLabel}
+                    </Button>
+                  )}
+                </div>
               </Alert>
             )}
 
@@ -1844,19 +1937,32 @@ export function MngWellDashboard() {
                           (_, idx) => {
                             const day = idx + 1;
                             const isToday = day === calendarMeta.todayDate;
-                            const hasExpiry = calendarMeta.expiryDays.has(day);
+                            const expiryTitles = calendarMeta.expiryDays.get(day) || [];
+                            const hasExpiry = expiryTitles.length > 0;
+                            const hoverLabel = hasExpiry
+                              ? `${expiryTitles.join(", ")} renewal${expiryTitles.length > 1 ? "s" : ""} · ${calendarMeta.monthLabel} ${day}`
+                              : `${calendarMeta.monthLabel} ${day}`;
                             return (
                               <div
                                 key={day}
-                                className={`flex h-8 items-center justify-center rounded-lg text-xs tabular-nums ${
-                                  isToday
-                                    ? "bg-[#071A42] font-bold text-white"
-                                    : hasExpiry
-                                    ? "bg-[#EEF3FF] font-bold text-[#1557E8]"
-                                    : "text-[#171C28]"
-                                }`}
+                                aria-label={hoverLabel}
+                                tabIndex={hasExpiry ? 0 : undefined}
+                                className="group relative flex h-8 items-center justify-center rounded-lg focus:outline-none"
                               >
-                                {day}
+                                <span className={`flex h-full w-full items-center justify-center rounded-lg text-xs tabular-nums ${
+                                  hasExpiry
+                                    ? "bg-[#FDE8E7] font-bold text-[#B42318] ring-1 ring-inset ring-[#F5B7B3]"
+                                    : isToday
+                                    ? "bg-[#071A42] font-bold text-white"
+                                    : "text-[#171C28]"
+                                }`}>
+                                  {day}
+                                </span>
+                                {hasExpiry && (
+                                  <span role="tooltip" className="pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 z-50 w-max max-w-52 -translate-x-1/2 translate-y-1 rounded-lg bg-[#071A42] px-2.5 py-1.5 text-left text-[11px] font-semibold leading-4 text-white opacity-0 shadow-lg transition duration-150 ease-out group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100">
+                                    {hoverLabel}
+                                  </span>
+                                )}
                               </div>
                             );
                           }
@@ -2449,6 +2555,35 @@ export function MngWellDashboard() {
                   </section>
                 )}
 
+                {websiteReminders.length > 0 && (
+                  <section className="rounded-2xl border border-[#F5B7B3] bg-[#FFF8F7] p-4 sm:p-5" aria-labelledby="website-reminders-title">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-sm font-bold text-[#8F1D18]">
+                        <BellRing className="h-4 w-4" />
+                        <h2 id="website-reminders-title">Renewal reminders</h2>
+                      </div>
+                      <span className="rounded-full bg-[#FDE8E7] px-2.5 py-1 text-xs font-bold text-[#B42318]">
+                        {websiteReminders.length} due today
+                      </span>
+                    </div>
+                    <div className="mt-3 grid gap-2 md:grid-cols-2">
+                      {websiteReminders.map((reminder) => (
+                        <article key={reminder.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F5D2CF] bg-white p-3.5">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-bold text-[#071A42]">{reminder.title}</p>
+                            <p className="mt-1 text-xs font-medium text-[#8F1D18]">
+                              {reminder.daysLeft === 0 ? "Expires today" : `Expires in ${reminder.daysLeft} day${reminder.daysLeft === 1 ? "" : "s"}`} · {reminder.expiryDate}
+                            </p>
+                          </div>
+                          <Button size="small" variant="outlined" onClick={() => jumpToDocument(reminder.id)} sx={{ borderColor: "#E4A29D", color: "#8F1D18", textTransform: "none", fontWeight: 700, whiteSpace: "nowrap", "&:hover": { borderColor: "#B42318", backgroundColor: "#FFF1F0" } }}>
+                            View paper
+                          </Button>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
                 {activeDocs.length === 0 ? (
                   <Paper
                     elevation={0}
@@ -2487,6 +2622,9 @@ export function MngWellDashboard() {
                 ) : (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                     {activeDocs.map((doc) => {
+                      const reminderSettings = reminderDrafts[doc.id] || doc.reminders || {
+                        days: [], email: true, inApp: true, whatsapp: false,
+                      };
                       const expiryGroup = getExpiryGroup(doc.expiryDate);
                       const statusConfig = expiryGroup === "expired"
                         ? { label: "Expired · renew", icon: AlertTriangle, color: "#B42318", background: "#FEF3F2" }
@@ -2542,45 +2680,35 @@ export function MngWellDashboard() {
                             <p className="text-xs font-bold leading-5 text-[#071A42]">
                               Remind me
                             </p>
-                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            <div className="mt-1.5 grid grid-cols-1 gap-y-0.5" role="group" aria-label={`${doc.title} reminder days`}>
                               {REMINDER_DAY_OPTIONS.map((opt) => {
-                                const selected = doc.reminders.days.includes(
+                                const selected = (reminderSettings.days || []).includes(
                                   opt.days
                                 );
                                 return (
-                                  <Chip
+                                  <FormControlLabel
                                     key={opt.days}
-                                    label={opt.label}
-                                    onClick={() =>
-                                      handleToggleReminderDay(doc.id, opt.days)
+                                    control={
+                                      <Checkbox
+                                        size="small"
+                                        checked={selected}
+                                        onChange={() => handleToggleReminderDay(doc.id, opt.days)}
+                                        sx={{
+                                          p: 0.5,
+                                          color: "#7897D8",
+                                          "&.Mui-checked": { color: "#1557E8" },
+                                        }}
+                                      />
                                     }
+                                    label={opt.label}
                                     sx={{
-                                      fontWeight: 600,
-                                      fontSize: "0.65rem",
-                                      height: 28,
-                                      maxWidth: "100%",
-                                      "& .MuiChip-label": { px: 1, whiteSpace: "nowrap" },
-                                      backgroundColor: selected
-                                        ? "#1557E8"
-                                        : "#F8F9FC",
-                                      color: selected ? "#FFFFFF" : "#071A42",
-                                      border: selected
-                                        ? "1px solid #1557E8"
-                                        : "1px solid #D7DEEA",
-                                      cursor: "pointer",
-                                      transition: "background-color 140ms ease, border-color 140ms ease, color 140ms ease",
-                                      "&:hover": {
-                                        backgroundColor: selected
-                                          ? "#0D43BD"
-                                          : "#EAF0FF",
-                                        borderColor: selected
-                                          ? "#0D43BD"
-                                          : "#9BB7F5",
-                                        color: selected ? "#FFFFFF" : "#071A42",
-                                      },
-                                      "&:focus-visible": {
-                                        outline: "2px solid #1557E8",
-                                        outlineOffset: "2px",
+                                      m: 0,
+                                      minHeight: 28,
+                                      color: "#071A42",
+                                      "& .MuiFormControlLabel-label": {
+                                        fontSize: "0.72rem",
+                                        fontWeight: 600,
+                                        lineHeight: 1.25,
                                       },
                                     }}
                                   />
@@ -2598,7 +2726,7 @@ export function MngWellDashboard() {
                                 control={
                                   <Checkbox
                                     size="small"
-                                    checked={doc.reminders.email}
+                                    checked={Boolean(reminderSettings.email)}
                                     onChange={() =>
                                       handleToggleChannel(doc.id, "email")
                                     }
@@ -2611,7 +2739,7 @@ export function MngWellDashboard() {
                                 control={
                                   <Checkbox
                                     size="small"
-                                    checked={doc.reminders.inApp}
+                                    checked={Boolean(reminderSettings.inApp)}
                                     onChange={() =>
                                       handleToggleChannel(doc.id, "inApp")
                                     }
@@ -2624,7 +2752,7 @@ export function MngWellDashboard() {
                                 control={
                                   <Checkbox
                                     size="small"
-                                    checked={doc.reminders.whatsapp}
+                                    checked={Boolean(reminderSettings.whatsapp)}
                                     onChange={() =>
                                       handleToggleChannel(doc.id, "whatsapp")
                                     }
@@ -2635,6 +2763,27 @@ export function MngWellDashboard() {
                               />
                             </div>
                           </div>
+                          <Button
+                            fullWidth
+                            size="small"
+                            variant="contained"
+                            disableElevation
+                            disabled={!reminderDrafts[doc.id] || savingReminderId !== null}
+                            onClick={() => handleSaveReminderSettings(doc.id)}
+                            sx={{
+                              mt: 0.5,
+                              py: 0.75,
+                              backgroundColor: "#1557E8",
+                              textTransform: "none",
+                              fontSize: "0.75rem",
+                              fontWeight: 700,
+                              borderRadius: 2,
+                              "&:hover": { backgroundColor: "#0E45C4" },
+                              "&.Mui-disabled": { backgroundColor: "#DCE7FF", color: "#4565A8" },
+                            }}
+                          >
+                            {savingReminderId === doc.id ? "Saving…" : "Save reminder settings"}
+                          </Button>
                         </div>
                       </Paper>
                       );
