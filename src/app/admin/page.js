@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -25,6 +25,9 @@ function Empty({text}) { return <div className="rounded-xl border border-dashed 
 export default function AdminPage(){
   const router=useRouter();
   const [section,setSection]=useState("Overview"),[user,setUser]=useState(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[mobileNav,setMobileNav]=useState(false);
+  const mobileBodyScrollState=useRef(null);
+  function openMobileNav(){const body=document.body;mobileBodyScrollState.current={scrollY:window.scrollY,position:body.style.position,top:body.style.top,width:body.style.width,overflow:body.style.overflow};setMobileNav(true);}
+  useEffect(()=>{if(!mobileNav||!mobileBodyScrollState.current)return undefined;const body=document.body,previous=mobileBodyScrollState.current;body.style.position="fixed";body.style.top=`-${previous.scrollY}px`;body.style.width="100%";body.style.overflow="hidden";return()=>{body.style.position=previous.position;body.style.top=previous.top;body.style.width=previous.width;body.style.overflow=previous.overflow;window.scrollTo(0,previous.scrollY);mobileBodyScrollState.current=null;};},[mobileNav]);
   const [overview,setOverview]=useState(null),[users,setUsers]=useState([]),[userQuery,setUserQuery]=useState(""),[userPlan,setUserPlan]=useState(""),[userStatus,setUserStatus]=useState(""),[userFrom,setUserFrom]=useState(""),[userTo,setUserTo]=useState(""),[selectedUser,setSelectedUser]=useState(null);
   const [invoices,setInvoices]=useState([]),[invoiceQuery,setInvoiceQuery]=useState(""),[invoiceOpen,setInvoiceOpen]=useState(false),[plans,setPlans]=useState({}),[planHistory,setPlanHistory]=useState([]),[planRevision,setPlanRevision]=useState(1),[subscribers,setSubscribers]=useState({});
   const [verifyingInvoice,setVerifyingInvoice]=useState(null),[paymentReference,setPaymentReference]=useState(""),[paymentSaving,setPaymentSaving]=useState(false);
@@ -86,8 +89,8 @@ export default function AdminPage(){
   if(loading)return <main className="grid min-h-screen place-items-center bg-[#F5F7FB] text-sm text-[#747B89]">Verifying administrator access…</main>;
   return <div className="h-dvh overflow-hidden bg-[#F5F7FB] text-[#171C28]">
     <div className="flex h-full min-h-0">
-      {mobileNav&&<button aria-label="Close navigation" onClick={()=>setMobileNav(false)} className="fixed inset-0 z-30 bg-[#071A42]/35 lg:hidden"/>}
-      <aside className={cx("fixed inset-y-0 left-0 z-40 flex h-dvh w-64 flex-col overflow-y-auto bg-[#061331] py-5 pl-5 pr-0 text-white transition-transform lg:sticky lg:top-0 lg:translate-x-0",mobileNav?"translate-x-0":"-translate-x-full")}>
+      {mobileNav&&<button aria-label="Close navigation" onClick={()=>setMobileNav(false)} className="fixed inset-0 z-30 touch-none overscroll-contain bg-[#071A42]/35 lg:hidden"/>}
+      <aside className={cx("fixed inset-y-0 left-0 z-40 flex h-dvh w-[min(16rem,88vw)] flex-col overflow-y-auto bg-[#061331] py-5 pl-5 pr-0 text-white transition-transform lg:sticky lg:top-0 lg:w-64 lg:translate-x-0",mobileNav?"translate-x-0":"-translate-x-full")}>
         <div>
           <div className="flex items-center justify-between pr-5">
             <Link href="/" className="flex items-center gap-2.5">
@@ -114,10 +117,10 @@ export default function AdminPage(){
           <Link href="/" className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-white/10 hover:text-white"><ArrowLeft className="h-4 w-4"/>Back to Website</Link>
         </div>
       </aside>
-      <main className="h-dvh min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+      <main className="h-dvh min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
         <header className="sticky top-0 z-30 flex min-h-[68px] items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white/95 px-4 py-3 backdrop-blur sm:px-7">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <button aria-label="Open navigation" className="shrink-0 rounded-lg border border-[#E7EAF0] p-2 lg:hidden" onClick={()=>setMobileNav(true)}><Menu size={18}/></button>
+            <button aria-label="Open navigation" className="shrink-0 rounded-lg border border-[#E7EAF0] p-2 lg:hidden" onClick={openMobileNav}><Menu size={18}/></button>
             <div className="relative min-w-0 w-full max-w-xl flex-1" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))window.setTimeout(()=>setSearchOpen(false),120);}}>
               <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#747B89]"/>
               <input type="search" value={globalSearch} onChange={e=>{setGlobalSearch(e.target.value);setSearchOpen(true);}} onFocus={()=>setSearchOpen(true)} onKeyDown={e=>{if(e.key==="Enter"&&searchResults[0]){e.preventDefault();chooseSearchResult(searchResults[0]);}if(e.key==="Escape")setSearchOpen(false);}} aria-label="Search admin records" aria-controls="admin-search-results" placeholder="Search users, invoices, guides, support…" className="h-11 w-full rounded-xl border border-[#DDE3EC] bg-[#F8FAFD] pl-10 pr-10 text-sm text-[#171C28] outline-none transition placeholder:text-[#8A92A2] hover:border-[#C8D2E1] focus:border-[#1557E8] focus:bg-white focus:ring-4 focus:ring-blue-100"/>
@@ -130,7 +133,7 @@ export default function AdminPage(){
           </div>
           <div className="flex shrink-0 items-center gap-3"><span className="hidden text-sm text-[#747B89] md:inline">{user?.name}</span><Button tone="light" onClick={refresh}><RefreshCw size={15}/><span className="hidden sm:inline">Refresh</span></Button></div>
         </header>
-        <div className="mx-auto max-w-[1480px] space-y-6 p-4 sm:p-7">
+        <div className="mx-auto w-full max-w-[1480px] space-y-5 p-3 sm:space-y-6 sm:p-6 xl:p-7">
           <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1557E8]">MngWell administration</p><h1 className="mt-1 text-2xl font-bold tracking-tight text-[#071A42] sm:text-3xl">{section}</h1><p className="mt-1.5 text-sm text-[#747B89]">Manage accounts and platform operations from one secure workspace.</p></div></div>
           {section==="Plans & Subscriptions"&&<div className="flex flex-wrap gap-2"><Button tone="light" onClick={()=>{setUserPlan("free");setSection("User Management");}}>View Free plan users ({subscribers.free||0})</Button><Button tone="light" onClick={()=>{setUserPlan("premium");setSection("User Management");}}>View Premium plan users ({subscribers.premium||0})</Button></div>}
           {error&&<div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}<button onClick={()=>setError("")}><X size={16}/></button></div>}{notice&&<div className="rounded-xl border border-blue-200 bg-[#EEF3FF] px-4 py-3 text-sm font-medium text-[#1349B8]">{notice}</div>}

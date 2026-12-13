@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowUpRight, Menu, X } from "lucide-react";
@@ -21,6 +21,41 @@ const NAV_LINKS = [
 export function SiteNavbar() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const bodyScrollState = useRef(null);
+
+  const openMobileMenu = () => {
+    const body = document.body;
+    bodyScrollState.current = {
+      scrollY: window.scrollY,
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+    };
+    setMobileOpen(true);
+  };
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+
+    const body = document.body;
+    const previousStyles = bodyScrollState.current;
+    if (!previousStyles) return undefined;
+
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+
+    return () => {
+      body.style.position = previousStyles.position;
+      body.style.top = previousStyles.top;
+      body.style.width = previousStyles.width;
+      body.style.overflow = previousStyles.overflow;
+      window.scrollTo(0, previousStyles.scrollY);
+      bodyScrollState.current = null;
+    };
+  }, [mobileOpen]);
 
   return (
     <>
@@ -132,7 +167,7 @@ export function SiteNavbar() {
               MngWell
             </span>
             <IconButton
-              onClick={() => setMobileOpen(true)}
+              onClick={openMobileMenu}
               aria-label="Open menu"
               size="small"
               sx={{
@@ -150,28 +185,45 @@ export function SiteNavbar() {
         </Paper>
       </div>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile Top Dropdown Card (matches floating Deep Navy navbar) */}
       <Drawer
-        anchor="right"
+        anchor="top"
         open={mobileOpen}
         onClose={() => setMobileOpen(false)}
-        PaperProps={{
-          sx: { width: 296, p: 3, backgroundColor: "#FFFFFF" },
+        slotProps={{
+          paper: {
+            sx: {
+              width: "calc(100% - 24px)",
+              maxWidth: 480,
+              mx: "auto",
+              mt: 1.5,
+              maxHeight: "calc(100dvh - 24px)",
+              overflowY: "auto",
+              p: 2.5,
+              backgroundColor: "#061331",
+              color: "#FFFFFF",
+              borderRadius: "24px",
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              boxShadow: "0 20px 44px -12px rgba(6, 19, 49, 0.5)",
+            },
+          },
         }}
       >
-        <div className="flex items-center justify-between pb-4 border-b border-[#E7EAF0]">
+        <div className="flex items-center justify-between pb-3.5 border-b border-white/10">
           <Link
             href="/"
             onClick={() => setMobileOpen(false)}
-            className="inline-flex items-center gap-2 text-[#071A42]"
+            className="inline-flex items-center gap-2.5 text-white"
           >
-            <img
-              src="/logo.png"
-              alt="MngWell"
-              width={28}
-              height={22}
-              className="h-5.5 w-auto object-contain"
-            />
+            <span className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#2868F5] bg-white">
+              <img
+                src="/logo.png"
+                alt="MngWell"
+                width={18}
+                height={14}
+                className="h-3.5 w-auto object-contain"
+              />
+            </span>
             <span className="text-base font-bold tracking-[-0.02em]">
               MngWell
             </span>
@@ -180,12 +232,16 @@ export function SiteNavbar() {
             onClick={() => setMobileOpen(false)}
             aria-label="Close menu"
             size="small"
+            sx={{
+              color: "#CBD5E1",
+              "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.1)", color: "#FFFFFF" },
+            }}
           >
-            <X className="h-4 w-4 text-[#171C28]" strokeWidth={1.5} />
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </IconButton>
         </div>
 
-        <nav aria-label="Mobile navigation" className="mt-5 flex flex-col gap-1">
+        <nav aria-label="Mobile navigation" className="mt-3.5 flex flex-col gap-1">
           {NAV_LINKS.map((link) => {
             const active = pathname === link.href;
             return (
@@ -193,10 +249,10 @@ export function SiteNavbar() {
                 key={link.href}
                 href={link.href}
                 onClick={() => setMobileOpen(false)}
-                className={`rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200 ${
+                className={`rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors duration-150 ${
                   active
-                    ? "bg-[#EEF3FF] text-[#1557E8]"
-                    : "text-[#171C28] hover:bg-[#F8F9FC] hover:translate-x-1 hover:text-[#1557E8]"
+                    ? "bg-[#1557E8] text-white"
+                    : "text-slate-300 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 {link.label}
@@ -205,9 +261,9 @@ export function SiteNavbar() {
           })}
         </nav>
 
-        <Divider sx={{ my: 2.5, borderColor: "#E7EAF0" }} />
+        <Divider sx={{ my: 2, borderColor: "rgba(255, 255, 255, 0.1)" }} />
 
-        <div className="flex flex-col gap-2.5">
+        <div className="grid grid-cols-2 gap-2.5">
           <Button
             component={Link}
             href="/login"
@@ -216,9 +272,15 @@ export function SiteNavbar() {
             fullWidth
             sx={{
               height: 40,
-              borderColor: "#E7EAF0",
-              color: "#071A42",
-              "&:hover": { borderColor: "#1557E8", backgroundColor: "#EEF3FF" },
+              borderRadius: "9999px",
+              borderColor: "rgba(255, 255, 255, 0.2)",
+              color: "#FFFFFF",
+              textTransform: "none",
+              fontWeight: 500,
+              "&:hover": {
+                borderColor: "rgba(255, 255, 255, 0.45)",
+                backgroundColor: "rgba(255, 255, 255, 0.08)",
+              },
             }}
           >
             Log In
@@ -229,11 +291,14 @@ export function SiteNavbar() {
             onClick={() => setMobileOpen(false)}
             variant="contained"
             fullWidth
+            disableElevation
             sx={{
               height: 40,
+              borderRadius: "9999px",
               fontWeight: 600,
+              textTransform: "none",
               backgroundColor: "#1557E8",
-              "&:hover": { backgroundColor: "#071A42" },
+              "&:hover": { backgroundColor: "#2868F5" },
             }}
           >
             Get Started

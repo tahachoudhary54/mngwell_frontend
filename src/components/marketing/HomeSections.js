@@ -596,6 +596,43 @@ export function HomeSections() {
       }
     );
 
+    mm.add(
+      "(max-width: 1023px) and (prefers-reduced-motion: no-preference)",
+      () => {
+        const reveal = (element, { x = 0, y = 24, trigger = element, stagger } = {}) => {
+          gsap.from(element, {
+            x,
+            y,
+            opacity: 0,
+            duration: 0.65,
+            stagger,
+            ease: "power2.out",
+            scrollTrigger: { trigger, start: "top 88%", once: true },
+          });
+        };
+
+        reveal("[data-problem-left]", { x: -22, y: 12, trigger: "[data-problem-section]" });
+        reveal("[data-problem-right]", { x: 22, y: 12, trigger: "[data-problem-section]" });
+
+        if (introPinRef.current && introMockupRef.current) {
+          reveal(introMockupRef.current, { y: 28, trigger: introPinRef.current });
+        }
+
+        if (featuresTrackRef.current) {
+          gsap.utils.toArray(featuresTrackRef.current.children).forEach((card) => reveal(card));
+        }
+        if (howRef.current) reveal("[data-how-step]", { trigger: howRef.current, stagger: 0.08 });
+        if (aiRef.current) reveal("[data-ai-bubble]", { trigger: aiRef.current, stagger: 0.1 });
+
+        gsap.utils.toArray("[data-why-card]").forEach((card, index) => {
+          reveal(card, { x: index % 2 === 0 ? -20 : 20, y: 10 });
+        });
+
+        if (privacyRef.current) reveal("[data-privacy-cards]", { trigger: privacyRef.current });
+        if (ctaRef.current) reveal(ctaRef.current, { y: 28 });
+      }
+    );
+
     return () => mm.revert();
   }, []);
 
@@ -1031,11 +1068,11 @@ export function HomeSections() {
           </div>
         </div>
 
-        {/* Desktop Horizontal Track / Mobile Swipeable Snap Carousel */}
-        <div className="mt-10 overflow-x-auto snap-x snap-mandatory lg:overflow-visible">
+        {/* Desktop horizontal showcase; stacked cards on touch layouts */}
+        <div className="mt-8 lg:mt-10">
           <div
             ref={featuresTrackRef}
-            className="flex gap-6 px-6 lg:px-10 will-change-transform"
+            className="mx-auto flex w-full max-w-7xl flex-col items-center gap-5 px-4 sm:px-6 lg:mx-0 lg:max-w-none lg:flex-row lg:gap-6 lg:px-10 will-change-transform"
           >
             {FEATURES_LIST.map((feat) => {
               const Icon = feat.icon;
@@ -1044,7 +1081,7 @@ export function HomeSections() {
                   key={feat.id}
                   component="article"
                   elevation={0}
-                  className="w-[86vw] shrink-0 snap-center sm:w-[480px] lg:w-[540px]"
+                  className="w-full max-w-[540px] shrink-0 lg:w-[540px] lg:max-w-none"
                   sx={{
                     border: "1px solid #E7EAF0",
                     borderRadius: 3,

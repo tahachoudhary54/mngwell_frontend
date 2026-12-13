@@ -165,6 +165,39 @@ export function MngWellDashboard() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileBodyScrollState = useRef(null);
+
+  const openMobileMenu = () => {
+    const body = document.body;
+    mobileBodyScrollState.current = {
+      scrollY: window.scrollY,
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+    };
+    setMobileMenuOpen(true);
+  };
+
+  useEffect(() => {
+    if (!mobileMenuOpen || !mobileBodyScrollState.current) return undefined;
+
+    const body = document.body;
+    const previousStyles = mobileBodyScrollState.current;
+    body.style.position = "fixed";
+    body.style.top = `-${previousStyles.scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+
+    return () => {
+      body.style.position = previousStyles.position;
+      body.style.top = previousStyles.top;
+      body.style.width = previousStyles.width;
+      body.style.overflow = previousStyles.overflow;
+      window.scrollTo(0, previousStyles.scrollY);
+      mobileBodyScrollState.current = null;
+    };
+  }, [mobileMenuOpen]);
 
   // Authenticated account state (null = preview workspace)
   const [authUser, setAuthUser] = useState(null);
@@ -249,7 +282,9 @@ export function MngWellDashboard() {
   const [planNotice, setPlanNotice] = useState(null);
   const [websiteReminders, setWebsiteReminders] = useState([]);
   const [renewalToast, setRenewalToast] = useState("");
+  const [invoiceToast, setInvoiceToast] = useState("");
   const websiteReminderIdsRef = useRef(null);
+  const invoiceIdsRef = useRef(null);
 
   useEffect(() => {
     const token = getToken();
@@ -294,6 +329,7 @@ export function MngWellDashboard() {
           }))
         );
         setInvoices(invRes.invoices || []);
+        invoiceIdsRef.current = new Set((invRes.invoices || []).map((invoice) => String(invoice._id || invoice.id)));
         if (plansRes.plans?.length) {
           setPlanCatalog((current) => Object.fromEntries(plansRes.plans.map((plan) => {
             const existing = current[plan.id] || {};
@@ -348,6 +384,8 @@ export function MngWellDashboard() {
     setFolders([]);
     setDocuments([]);
     setInvoices([]);
+    invoiceIdsRef.current = null;
+    setInvoiceToast("");
     setPlanId("free");
     setBanner(null);
     router.replace("/login");
@@ -995,7 +1033,10 @@ export function MngWellDashboard() {
   const refreshWebsiteReminders = async () => {
     if (!getToken()) return;
     try {
-      const response = await apiFetch("/api/notifications");
+      const [response, invoiceResponse] = await Promise.all([
+        apiFetch("/api/notifications"),
+        apiFetch("/api/plans/invoices"),
+      ]);
       const reminders = response.expiryReminders || [];
       const previousIds = websiteReminderIdsRef.current;
       if (previousIds) {
@@ -1011,6 +1052,22 @@ export function MngWellDashboard() {
       }
       websiteReminderIdsRef.current = new Set(reminders.map((reminder) => reminder.id));
       setWebsiteReminders(reminders);
+
+      const latestInvoices = invoiceResponse.invoices || [];
+      const currentInvoiceIds = invoiceIdsRef.current;
+      const newDraftInvoices = currentInvoiceIds
+        ? latestInvoices.filter((invoice) => invoice.status === "draft" && !currentInvoiceIds.has(String(invoice._id || invoice.id)))
+        : [];
+      invoiceIdsRef.current = new Set(latestInvoices.map((invoice) => String(invoice._id || invoice.id)));
+      setInvoices((current) => {
+        const currentState = current.map((invoice) => `${invoice._id || invoice.id}:${invoice.status}:${invoice.paymentStatus}`).join("|");
+        const latestState = latestInvoices.map((invoice) => `${invoice._id || invoice.id}:${invoice.status}:${invoice.paymentStatus}`).join("|");
+        return currentState === latestState ? current : latestInvoices;
+      });
+      if (newDraftInvoices.length) {
+        const received = newDraftInvoices[0];
+        setInvoiceToast(received.description || received.service || "A new invoice is ready to review.");
+      }
       return reminders;
     } catch {
       // Keep the current page usable if notification refresh is temporarily unavailable.
@@ -1021,7 +1078,7 @@ export function MngWellDashboard() {
   useEffect(() => {
     if (!authUser) return undefined;
     const refreshOnFocus = () => refreshWebsiteReminders();
-    const interval = window.setInterval(refreshOnFocus, 60_000);
+    const interval = window.setInterval(refreshOnFocus, 15_000);
     window.addEventListener("focus", refreshOnFocus);
     return () => {
       window.clearInterval(interval);
@@ -1515,11 +1572,11 @@ export function MngWellDashboard() {
   );
 
   return (
-    <div className="min-h-screen bg-[#061331] text-[#171C28]">
-      <div className="flex min-h-screen">
+    <div className="min-h-screen bg-[#061331] text-[#171C28] lg:h-dvh lg:overflow-hidden">
+      <div className="flex min-h-screen lg:h-full lg:min-h-0">
         {/* Desktop Sidebar */}
-        <aside className="hidden w-64 shrink-0 bg-[#061331] lg:block">
-          <div className="sticky top-0 h-screen">{SidebarContent}</div>
+        <aside className="hidden w-64 shrink-0 bg-[#061331] lg:sticky lg:top-0 lg:block lg:h-dvh">
+          <div className="h-dvh">{SidebarContent}</div>
         </aside>
 
         {/* Mobile Drawer */}
@@ -1527,19 +1584,19 @@ export function MngWellDashboard() {
           open={mobileMenuOpen}
           onClose={() => setMobileMenuOpen(false)}
           slotProps={{
-            paper: { sx: { width: 272, backgroundColor: "#061331" } },
+            paper: { sx: { width: "min(272px, 88vw)", backgroundColor: "#061331" } },
           }}
         >
           {SidebarContent}
         </Drawer>
 
         {/* Main Workspace */}
-        <div className="flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:rounded-l-[28px] lg:overflow-x-clip">
+        <div className="flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px]">
           {/* Top Bar */}
           <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white px-4 py-3 sm:px-6 lg:rounded-tl-[28px] lg:px-8">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <IconButton
-                onClick={() => setMobileMenuOpen(true)}
+                onClick={openMobileMenu}
                 aria-label="Open menu"
                 sx={{ display: { lg: "none" }, color: "#071A42" }}
               >
@@ -2185,7 +2242,7 @@ export function MngWellDashboard() {
                     </>
                   )}
                   {/* Documents List */}
-                  {selectedFolderId !== "all" && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  {selectedFolderId !== "all" && <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                     {filteredDocs.length === 0 ? (
                       <Paper
                         className="col-span-full"
@@ -2712,7 +2769,7 @@ export function MngWellDashboard() {
                     </Button>
                   </Paper>
                 ) : (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
                     {activeDocs.map((doc) => {
                       const reminderSettings = reminderDrafts[doc.id] || doc.reminders || {
                         days: [], email: true, inApp: true, whatsapp: false,
@@ -3143,16 +3200,22 @@ export function MngWellDashboard() {
 
                   {invoices.length === 0 ? (
                     <p className="mt-3 text-xs text-[#747B89]">
-                      No paid plan invoices yet. When you subscribe to a paid
-                      plan and payment is confirmed, your invoice status and
-                      admin delivery record appear here.
+                      No invoices have been issued to your account yet. New
+                      invoices from MngWell will appear here.
                     </p>
                   ) : (
                     <div className="mt-4 space-y-2.5">
                       {invoices.map((inv) => {
                         const invId = inv.id || String(inv._id);
-                        const invPlan = inv.plan || (inv.planId === "premium" ? "Premium Plan" : "Free Plan");
-                        const invDate = inv.date || (inv.createdAt || "").slice(0, 10);
+                        const invNumber = inv.invoiceNumber || invId;
+                        const invDescription = inv.description || inv.service || (inv.planId === "premium" ? "Premium Plan" : "Free Plan");
+                        const invDate = inv.invoiceDate || inv.date || inv.createdAt;
+                        const invDueDate = inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : null;
+                        const invAmount = new Intl.NumberFormat("en-IN", {
+                          style: "currency",
+                          currency: inv.currency || "INR",
+                          maximumFractionDigits: 2,
+                        }).format(Number(inv.totalAmount ?? inv.amount ?? 0));
                         const invDelivery = inv.delivery || inv.deliveryStatus || "not_sent";
                         const invStatus = inv.paymentStatus || inv.status || "pending";
                         return (
@@ -3160,12 +3223,17 @@ export function MngWellDashboard() {
                             key={invId}
                             className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-3.5 text-xs"
                           >
-                            <div>
+                            <div className="min-w-0 flex-1">
                               <p className="font-bold text-[#071A42]">
-                                {invId} • {invPlan}
+                                {invNumber}
                               </p>
-                              <p className="mt-0.5 text-[#747B89]">
-                                Date: {invDate} • Delivery: {invDelivery}
+                              <p className="mt-0.5 break-words font-semibold text-[#344D7A]">
+                                {invDescription}
+                              </p>
+                              <p className="mt-1 text-[#747B89]">
+                                {invDate ? `Issued ${new Date(invDate).toLocaleDateString()}` : "Invoice"}
+                                {invDueDate ? ` · Due ${invDueDate}` : ""}
+                                {` · ${invAmount} · Delivery: ${invDelivery === "sent" ? "Sent" : "Not emailed"}`}
                               </p>
                             </div>
                             <Chip
@@ -3610,9 +3678,9 @@ export function MngWellDashboard() {
             </section>
           </div>
         </DialogContent>}
-        <DialogActions sx={{ px: 3, pb: 2.5, justifyContent: "space-between" }}>
-          <Button color="error" onClick={() => setDocumentDeleteTarget(detailDoc)} disabled={detailSaving} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>Delete document</Button>
-          <div className="flex gap-2"><Button onClick={() => setDetailDoc(null)} disabled={detailSaving} sx={{ textTransform: "none" }}>Close</Button><Button variant="contained" onClick={handleSaveDocumentDetails} disabled={detailSaving} disableElevation sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>{detailSaving ? "Saving…" : "Save changes"}</Button></div>
+        <DialogActions sx={{ px: { xs: 1.5, sm: 3 }, pb: 2.5, gap: { xs: 0.25, sm: 1 }, flexWrap: "nowrap", justifyContent: "space-between" }}>
+          <Button color="error" onClick={() => setDocumentDeleteTarget(detailDoc)} disabled={detailSaving} startIcon={<Trash2 className="h-4 w-4" />} sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>Delete document</Button>
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-2"><Button onClick={() => setDetailDoc(null)} disabled={detailSaving} sx={{ minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>Close</Button><Button variant="contained" onClick={handleSaveDocumentDetails} disabled={detailSaving} disableElevation sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 1, sm: 2 }, whiteSpace: "nowrap", backgroundColor: "#1557E8", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>{detailSaving ? "Saving…" : "Save changes"}</Button></div>
         </DialogActions>
       </Dialog>
 
@@ -3765,6 +3833,36 @@ export function MngWellDashboard() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <Snackbar
+        open={Boolean(invoiceToast)}
+        autoHideDuration={10000}
+        onClose={() => setInvoiceToast("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        sx={{ zIndex: 1600, mb: { xs: 1, sm: 2 }, mr: { xs: 1, sm: 2 } }}
+      >
+        <Alert
+          severity="info"
+          variant="filled"
+          onClose={() => setInvoiceToast("")}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => {
+                setInvoiceToast("");
+                setActiveTab("plans");
+              }}
+              sx={{ textTransform: "none", fontWeight: 700, whiteSpace: "nowrap" }}
+            >
+              View invoice
+            </Button>
+          }
+          sx={{ width: "min(560px, calc(100vw - 24px))", alignItems: "center", fontWeight: 600 }}
+        >
+          New invoice received: {invoiceToast}
+        </Alert>
+      </Snackbar>
 
       <Snackbar
         open={Boolean(renewalToast)}
