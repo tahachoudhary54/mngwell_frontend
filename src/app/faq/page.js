@@ -12,6 +12,10 @@ import List from "@mui/material/List";
 import ListItemButton from "@mui/material/ListItemButton";
 import ListItemText from "@mui/material/ListItemText";
 import IconButton from "@mui/material/IconButton";
+import Tabs from "@mui/material/Tabs";
+import Tab from "@mui/material/Tab";
+import Box from "@mui/material/Box";
+import Typography from "@mui/material/Typography";
 import { Search, ArrowRight, X } from "lucide-react";
 import { gsap } from "@/lib/gsap";
 import { SiteNavbar } from "@/components/layout/SiteNavbar";
@@ -130,6 +134,14 @@ export default function FaqPage() {
   const searchBoxRef = useRef(null);
   const listRef = useRef(null);
 
+  const categoryCounts = useMemo(() => {
+    const counts = { All: ALL_FAQS.length };
+    for (const item of ALL_FAQS) {
+      counts[item.category] = (counts[item.category] || 0) + 1;
+    }
+    return counts;
+  }, []);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ALL_FAQS.filter((item) => {
@@ -194,26 +206,19 @@ export default function FaqPage() {
       <SiteNavbar />
 
       <main className="flex-1">
-        <section
-          className="border-b border-[#E7EAF0] bg-[#F8F9FC] pt-28 pb-16 lg:pt-32 lg:pb-20"
-          style={{
-            backgroundImage:
-              "radial-gradient(rgba(7, 26, 66, 0.05) 1px, transparent 1px)",
-            backgroundSize: "24px 24px",
-          }}
-        >
-          <SectionReveal direction="up" className="mx-auto max-w-4xl px-6 text-center lg:px-10">
+        <section className="border-b border-[#E7EAF0] bg-[#F8F9FC] pt-28 pb-12 lg:pt-32 lg:pb-14">
+          <SectionReveal direction="up" className="mx-auto max-w-3xl px-6 text-center lg:px-10">
             <p className="text-xs font-medium text-[#1557E8]">
               Frequently asked questions
             </p>
-            <h1 className="mt-2.5 text-4xl font-bold tracking-[-0.03em] text-[#071A42] sm:text-5xl">
+            <h1 className="mt-2.5 text-4xl font-semibold tracking-[-0.03em] text-[#071A42] sm:text-5xl">
               How can we help?
             </h1>
-            <p className="mt-4 text-base text-[#747B89]">
-              Search answers or filter by category below.
+            <p className="mt-3 text-base text-[#747B89]">
+              Search answers or browse by topic below
             </p>
 
-            <div ref={searchBoxRef} className="relative mx-auto mt-8 max-w-lg text-left">
+            <div ref={searchBoxRef} className="relative mx-auto mt-7 max-w-xl text-left">
               <TextField
                 fullWidth
                 value={query}
@@ -223,13 +228,17 @@ export default function FaqPage() {
                   setSearchFocused(true);
                   if (category !== "All") setCategory("All");
                 }}
-                placeholder="Search questions..."
+                placeholder="Search questions"
                 sx={{
                   "& .MuiOutlinedInput-root": {
                     backgroundColor: "#FFFFFF",
                     borderRadius: 2.5,
                     "& fieldset": { borderColor: "#E7EAF0" },
-                    "&:hover fieldset": { borderColor: "#1557E8" },
+                    "&:hover fieldset": { borderColor: "#CBD5E1" },
+                    "&.Mui-focused fieldset": {
+                      borderColor: "#1557E8",
+                      borderWidth: "1.5px",
+                    },
                   },
                 }}
                 slotProps={{
@@ -261,93 +270,77 @@ export default function FaqPage() {
                     initial={
                       prefersReduced
                         ? false
-                        : { opacity: 0, y: -12, scale: 0.97 }
+                        : { opacity: 0, y: -8, scale: 0.99 }
                     }
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={
                       prefersReduced
                         ? undefined
-                        : { opacity: 0, y: -8, scale: 0.98 }
+                        : { opacity: 0, y: -6, scale: 0.99 }
                     }
-                    transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute top-[calc(100%+10px)] left-0 right-0 z-30 origin-top"
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute top-[calc(100%+8px)] left-0 right-0 z-30 origin-top"
                   >
                     <Paper
                       elevation={0}
-                      className="liquid-glass"
                       sx={{
-                        borderRadius: 3,
-                        backgroundColor: "rgba(255, 255, 255, 0.52)",
-                        backdropFilter: "blur(24px) saturate(180%)",
-                        WebkitBackdropFilter: "blur(24px) saturate(180%)",
-                        boxShadow:
-                          "0 24px 56px -12px rgba(7, 26, 66, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.95)",
+                        border: "1px solid #E7EAF0",
+                        borderRadius: 2.5,
+                        backgroundColor: "#FFFFFF",
+                        boxShadow: "0 12px 32px -8px rgba(7, 26, 66, 0.12)",
                         overflow: "hidden",
                       }}
                     >
-                      <div className="border-b border-[#071A42]/10 bg-white/30 px-4 py-2.5">
-                        <span className="text-[11px] font-medium text-[#747B89]">
+                      <div className="border-b border-[#E7EAF0] bg-[#F8F9FC] px-4 py-2">
+                        <span className="text-xs font-medium text-[#747B89]">
                           Suggested answers
                         </span>
                       </div>
                       {suggestions.length === 0 ? (
                         <p className="px-4 py-4 text-sm text-[#747B89]">
-                          No matching questions found for &ldquo;{query}&rdquo;.
+                          No matching questions found for &ldquo;{query}&rdquo;
                         </p>
                       ) : (
                         <List disablePadding>
                           {suggestions.map((item, idx) => (
-                            <motion.div
+                            <ListItemButton
                               key={item.question}
-                              layout={!prefersReduced}
-                              initial={
-                                prefersReduced ? false : { opacity: 0, y: 8 }
-                              }
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{
-                                duration: 0.32,
-                                delay: idx * 0.045,
-                                ease: [0.22, 1, 0.36, 1],
+                              divider={idx < suggestions.length - 1}
+                              onClick={() => handleSelectSuggestion(item)}
+                              sx={{
+                                px: 2.5,
+                                py: 1.25,
+                                borderColor: "#E7EAF0",
+                                transition: "background-color 180ms ease",
+                                "&:hover": {
+                                  backgroundColor: "#F8F9FC",
+                                },
                               }}
                             >
-                              <ListItemButton
-                                divider={idx < suggestions.length - 1}
-                                onClick={() => handleSelectSuggestion(item)}
-                                sx={{
-                                  px: 2.5,
-                                  py: 1.35,
-                                  borderColor: "rgba(7, 26, 66, 0.08)",
-                                  transition: "background-color 220ms ease",
-                                  "&:hover": {
-                                    backgroundColor: "rgba(21, 87, 232, 0.08)",
+                              <ListItemText
+                                primary={item.question}
+                                secondary={item.category}
+                                slotProps={{
+                                  primary: {
+                                    sx: {
+                                      fontSize: "0.875rem",
+                                      fontWeight: 500,
+                                      color: "#071A42",
+                                    },
+                                  },
+                                  secondary: {
+                                    sx: {
+                                      fontSize: "0.75rem",
+                                      color: "#1557E8",
+                                    },
                                   },
                                 }}
-                              >
-                                <ListItemText
-                                  primary={item.question}
-                                  secondary={item.category}
-                                  slotProps={{
-                                    primary: {
-                                      sx: {
-                                        fontSize: "0.875rem",
-                                        fontWeight: 600,
-                                        color: "#071A42",
-                                      },
-                                    },
-                                    secondary: {
-                                      sx: {
-                                        fontSize: "0.75rem",
-                                        color: "#1557E8",
-                                      },
-                                    },
-                                  }}
-                                />
-                                <ArrowRight
-                                  className="h-3.5 w-3.5 shrink-0 text-[#747B89]"
-                                  strokeWidth={1.5}
-                                />
-                              </ListItemButton>
-                            </motion.div>
+                              />
+                              <ArrowRight
+                                className="h-4 w-4 shrink-0 text-[#747B89]"
+                                strokeWidth={1.5}
+                              />
+                            </ListItemButton>
                           ))}
                         </List>
                       )}
@@ -356,76 +349,271 @@ export default function FaqPage() {
                 )}
               </AnimatePresence>
             </div>
-
-            {/* Category Filter Strip */}
-            <div className="mt-7 flex items-center gap-2 overflow-x-auto pb-2 sm:justify-center">
-              {FAQ_CATEGORIES.map((cat) => {
-                const active = category === cat;
-                return (
-                  <Chip
-                    key={cat}
-                    label={cat}
-                    size="small"
-                    clickable
-                    onClick={() => setCategory(cat)}
-                    sx={{
-                      flexShrink: 0,
-                      height: 32,
-                      px: 0.75,
-                      borderRadius: 2,
-                      fontSize: "0.8125rem",
-                      fontWeight: 500,
-                      border: "1px solid",
-                      borderColor: active ? "#1557E8" : "#E7EAF0",
-                      backgroundColor: active ? "#1557E8" : "#FFFFFF",
-                      color: active ? "#FFFFFF" : "#071A42",
-                      "&:hover": {
-                        backgroundColor: active ? "#0F3A96" : "#EEF3FF",
-                      },
-                    }}
-                  />
-                );
-              })}
-            </div>
           </SectionReveal>
         </section>
 
-        <section className="py-16 lg:py-20">
-          <div ref={listRef} className="mx-auto max-w-4xl px-6 lg:px-10">
-            {filtered.length === 0 ? (
-              <Paper
-                elevation={0}
+        <section className="py-12 lg:py-16">
+          <div className="mx-auto max-w-5xl px-6 lg:px-10">
+            {/* Mobile / Tablet: Single-row scrollable MUI Tabs */}
+            <Box
+              sx={{
+                display: { xs: "block", lg: "none" },
+                mb: 3,
+                borderBottom: "1px solid #E7EAF0",
+              }}
+            >
+              <Tabs
+                value={category}
+                onChange={(_, val) => setCategory(val)}
+                variant="scrollable"
+                scrollButtons="auto"
+                allowScrollButtonsMobile
+                aria-label="FAQ categories"
                 sx={{
-                  border: "1px solid #E7EAF0",
-                  borderRadius: 3,
-                  backgroundColor: "#F8F9FC",
-                  p: 5,
-                  textAlign: "center",
+                  minHeight: 42,
+                  "& .MuiTabs-indicator": {
+                    backgroundColor: "#1557E8",
+                    height: 2,
+                  },
+                  "& .MuiTab-root": {
+                    textTransform: "none",
+                    fontSize: "0.875rem",
+                    fontWeight: 500,
+                    minHeight: 42,
+                    px: 1.75,
+                    color: "#747B89",
+                    "&.Mui-selected": {
+                      color: "#071A42",
+                      fontWeight: 600,
+                    },
+                  },
                 }}
               >
-                <p className="text-base font-semibold text-[#071A42]">
-                  No matching questions found.
-                </p>
-                <p className="mt-1 text-sm text-[#747B89]">
-                  Try clearing your search or contact our team directly.
-                </p>
-                <Button
-                  component={Link}
-                  href="/contact"
-                  variant="contained"
-                  endIcon={<ArrowRight className="h-4 w-4" strokeWidth={1.5} />}
+                {FAQ_CATEGORIES.map((cat) => (
+                  <Tab
+                    key={cat}
+                    value={cat}
+                    label={`${cat} (${categoryCounts[cat] || 0})`}
+                  />
+                ))}
+              </Tabs>
+            </Box>
+
+            <div className="flex flex-col gap-8 lg:flex-row lg:items-start">
+              {/* Desktop: Sticky MUI Category Sidebar */}
+              <aside className="hidden w-64 shrink-0 lg:sticky lg:top-24 lg:block">
+                <Paper
+                  elevation={0}
                   sx={{
-                    mt: 3,
-                    backgroundColor: "#1557E8",
-                    "&:hover": { backgroundColor: "#0F3A96" },
+                    border: "1px solid #E7EAF0",
+                    borderRadius: 2.5,
+                    backgroundColor: "#FFFFFF",
+                    overflow: "hidden",
                   }}
                 >
-                  Contact Support
-                </Button>
-              </Paper>
-            ) : (
-              <FaqAccordion items={filtered} />
-            )}
+                  <Box
+                    sx={{
+                      px: 2,
+                      py: 1.5,
+                      borderBottom: "1px solid #E7EAF0",
+                      backgroundColor: "#F8F9FC",
+                    }}
+                  >
+                    <Typography
+                      sx={{
+                        fontSize: "0.75rem",
+                        fontWeight: 600,
+                        color: "#747B89",
+                      }}
+                    >
+                      Topics
+                    </Typography>
+                  </Box>
+                  <List disablePadding sx={{ py: 0.75 }}>
+                    {FAQ_CATEGORIES.map((cat) => {
+                      const active = category === cat;
+                      return (
+                        <ListItemButton
+                          key={cat}
+                          selected={active}
+                          onClick={() => setCategory(cat)}
+                          sx={{
+                            mx: 0.75,
+                            my: 0.25,
+                            px: 1.5,
+                            py: 0.875,
+                            borderRadius: 1.5,
+                            borderLeft: active
+                              ? "2px solid #1557E8"
+                              : "2px solid transparent",
+                            backgroundColor: active
+                              ? "#EEF3FF !important"
+                              : "transparent",
+                            "&:hover": {
+                              backgroundColor: active ? "#EEF3FF" : "#F8F9FC",
+                            },
+                          }}
+                        >
+                          <ListItemText
+                            primary={cat}
+                            slotProps={{
+                              primary: {
+                                sx: {
+                                  fontSize: "0.875rem",
+                                  fontWeight: active ? 600 : 500,
+                                  color: active ? "#1557E8" : "#071A42",
+                                },
+                              },
+                            }}
+                          />
+                          <span
+                            className={`font-mono text-xs tabular-nums ${
+                              active ? "text-[#1557E8]" : "text-[#747B89]"
+                            }`}
+                          >
+                            {categoryCounts[cat] || 0}
+                          </span>
+                        </ListItemButton>
+                      );
+                    })}
+                  </List>
+                </Paper>
+
+                <Paper
+                  elevation={0}
+                  sx={{
+                    mt: 2,
+                    p: 2.5,
+                    border: "1px solid #E7EAF0",
+                    borderRadius: 2.5,
+                    backgroundColor: "#F8F9FC",
+                  }}
+                >
+                  <Typography
+                    sx={{
+                      fontSize: "0.875rem",
+                      fontWeight: 600,
+                      color: "#071A42",
+                    }}
+                  >
+                    Still need help?
+                  </Typography>
+                  <Typography
+                    sx={{
+                      mt: 0.5,
+                      fontSize: "0.8125rem",
+                      color: "#747B89",
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    Reach out to our team for account or document questions
+                  </Typography>
+                  <Button
+                    component={Link}
+                    href="/contact"
+                    variant="outlined"
+                    size="small"
+                    endIcon={<ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />}
+                    sx={{
+                      mt: 2,
+                      textTransform: "none",
+                      borderColor: "#E7EAF0",
+                      backgroundColor: "#FFFFFF",
+                      color: "#071A42",
+                      fontWeight: 500,
+                      "&:hover": {
+                        borderColor: "#1557E8",
+                        backgroundColor: "#EEF3FF",
+                        color: "#1557E8",
+                      },
+                    }}
+                  >
+                    Contact support
+                  </Button>
+                </Paper>
+              </aside>
+
+              {/* Right Column: Active Topic Header + Questions */}
+              <div ref={listRef} className="min-w-0 flex-1">
+                <div className="mb-4 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-lg font-semibold text-[#071A42]">
+                      {category === "All" ? "All questions" : category}
+                    </h2>
+                    <Chip
+                      label={`${filtered.length} ${
+                        filtered.length === 1 ? "answer" : "answers"
+                      }`}
+                      size="small"
+                      sx={{
+                        height: 24,
+                        fontSize: "0.75rem",
+                        fontWeight: 500,
+                        backgroundColor: "#F8F9FC",
+                        border: "1px solid #E7EAF0",
+                        color: "#747B89",
+                      }}
+                    />
+                  </div>
+                  {(query.trim() || category !== "All") && (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setQuery("");
+                        setCategory("All");
+                      }}
+                      sx={{
+                        textTransform: "none",
+                        fontSize: "0.8125rem",
+                        color: "#1557E8",
+                      }}
+                    >
+                      Reset filter
+                    </Button>
+                  )}
+                </div>
+
+                {filtered.length === 0 ? (
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      border: "1px solid #E7EAF0",
+                      borderRadius: 2.5,
+                      backgroundColor: "#F8F9FC",
+                      p: 5,
+                      textAlign: "center",
+                    }}
+                  >
+                    <p className="text-base font-semibold text-[#071A42]">
+                      No matching questions found
+                    </p>
+                    <p className="mt-1 text-sm text-[#747B89]">
+                      Try clearing your search or contact our team directly
+                    </p>
+                    <Button
+                      component={Link}
+                      href="/contact"
+                      variant="contained"
+                      endIcon={<ArrowRight className="h-4 w-4" strokeWidth={1.5} />}
+                      sx={{
+                        mt: 3,
+                        textTransform: "none",
+                        backgroundColor: "#1557E8",
+                        boxShadow: "none",
+                        "&:hover": {
+                          backgroundColor: "#0F3A96",
+                          boxShadow: "none",
+                        },
+                      }}
+                    >
+                      Contact support
+                    </Button>
+                  </Paper>
+                ) : (
+                  <FaqAccordion items={filtered} />
+                )}
+              </div>
+            </div>
           </div>
         </section>
       </main>

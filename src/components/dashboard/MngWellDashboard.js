@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { apiFetch, clearToken, getToken } from "@/lib/api";
 import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
@@ -22,6 +22,11 @@ import Snackbar from "@mui/material/Snackbar";
 import LinearProgress from "@mui/material/LinearProgress";
 import IconButton from "@mui/material/IconButton";
 import Divider from "@mui/material/Divider";
+import Box from "@mui/material/Box";
+import List from "@mui/material/List";
+import ListItemButton from "@mui/material/ListItemButton";
+import ListItemText from "@mui/material/ListItemText";
+import Typography from "@mui/material/Typography";
 import {
   LayoutGrid,
   FolderOpen,
@@ -167,8 +172,20 @@ export function MngWellDashboard() {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileBodyScrollState = useRef(null);
-  const uploadBodyScrollState = useRef(null);
+  const modalBodyScrollState = useRef(null);
   const dashboardScrollRef = useRef(null);
+
+  const captureModalScrollState = useCallback(() => {
+    const body = document.body;
+    modalBodyScrollState.current = {
+      scrollY: window.scrollY,
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+      mainOverflowY: dashboardScrollRef.current?.style.overflowY ?? "",
+    };
+  }, []);
 
   const openMobileMenu = () => {
     const body = document.body;
@@ -220,36 +237,13 @@ export function MngWellDashboard() {
   const [savingReminderId, setSavingReminderId] = useState(null);
   const [selectedFolderId, setSelectedFolderId] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
   const [highlightedDocId, setHighlightedDocId] = useState(null);
 
   // Upload & OCR Review state (unsaved until user clicks Save Paper)
   const [uploadOpen, setUploadOpen] = useState(false);
-  useEffect(() => {
-    if (!uploadOpen || !uploadBodyScrollState.current) return undefined;
-
-    const body = document.body;
-    const main = dashboardScrollRef.current;
-    const previous = uploadBodyScrollState.current;
-
-    // Freeze the document as well as the dashboard's desktop scroll region.
-    // Keeping the body fixed also prevents iOS Safari from scrolling the page
-    // behind the MUI dialog when the user swipes over its backdrop.
-    body.style.position = "fixed";
-    body.style.top = `-${previous.scrollY}px`;
-    body.style.width = "100%";
-    body.style.overflow = "hidden";
-    if (main) main.style.overflowY = "hidden";
-
-    return () => {
-      body.style.position = previous.position;
-      body.style.top = previous.top;
-      body.style.width = previous.width;
-      body.style.overflow = previous.overflow;
-      if (main) main.style.overflowY = previous.mainOverflowY;
-      window.scrollTo(0, previous.scrollY);
-      uploadBodyScrollState.current = null;
-    };
-  }, [uploadOpen]);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [uploadStep, setUploadStep] = useState("pick"); // "pick" | "scanning" | "review"
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadType, setUploadType] = useState("");
@@ -272,7 +266,6 @@ export function MngWellDashboard() {
   const [uploadError, setUploadError] = useState("");
 
   // New Folder state
-  const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderScope, setNewFolderScope] = useState("personal");
   const [folderError, setFolderError] = useState("");
@@ -318,6 +311,39 @@ export function MngWellDashboard() {
   const [invoiceToast, setInvoiceToast] = useState("");
   const websiteReminderIdsRef = useRef(null);
   const invoiceIdsRef = useRef(null);
+
+  const dashboardModalOpen = Boolean(
+    uploadOpen || newFolderOpen || chatHistoryOpen || clearChatHistoryOpen ||
+    detailDoc || documentDeleteTarget || renameFolderTarget || deleteFolderTarget ||
+    renewDoc || privacyOpen
+  );
+
+  useEffect(() => {
+    if (!dashboardModalOpen) return undefined;
+    if (!modalBodyScrollState.current) captureModalScrollState();
+
+    const body = document.body;
+    const main = dashboardScrollRef.current;
+    const previous = modalBodyScrollState.current;
+
+    // Freeze the document and dashboard scroll region for every dialog,
+    // including on mobile browsers that allow background touch scrolling.
+    body.style.position = "fixed";
+    body.style.top = `-${previous.scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+    if (main) main.style.overflowY = "hidden";
+
+    return () => {
+      body.style.position = previous.position;
+      body.style.top = previous.top;
+      body.style.width = previous.width;
+      body.style.overflow = previous.overflow;
+      if (main) main.style.overflowY = previous.mainOverflowY;
+      window.scrollTo(0, previous.scrollY);
+      modalBodyScrollState.current = null;
+    };
+  }, [dashboardModalOpen, captureModalScrollState]);
 
   useEffect(() => {
     const token = getToken();
@@ -468,6 +494,96 @@ export function MngWellDashboard() {
       return matchFolder && matchSearch;
     });
   }, [activeDocs, selectedFolderId, searchQuery]);
+
+  const dashboardSearchSuggestions = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return [];
+
+    const matchingDocs = activeDocs
+      .filter((doc) => {
+        const searchable = [
+          doc.title,
+          doc.docType,
+          ...Object.values(doc.extractedFields || {}).flatMap((value) =>
+            Array.isArray(value) ? value : [value]
+          ),
+        ]
+          .filter((value) => typeof value === "string" || typeof value === "number")
+          .join(" ")
+          .toLowerCase();
+        return searchable.includes(query);
+      })
+      .slice(0, 5)
+      .map((doc) => ({
+        id: doc.id,
+        kind: "document",
+        title: doc.title,
+        subtitle: `${doc.docType || "Paper"}${doc.extractedFields?.documentNumber ? ` · ${doc.extractedFields.documentNumber}` : ""}`,
+        folderId: doc.folderId,
+      }));
+
+    const matchingFolders = folders
+      .filter((folder) => folder.name.toLowerCase().includes(query))
+      .slice(0, 3)
+      .map((folder) => ({
+        id: folder.id,
+        kind: "folder",
+        title: folder.name,
+        subtitle: folder.scope === "family" ? "Family folder" : "Personal folder",
+      }));
+
+    return [...matchingDocs, ...matchingFolders].slice(0, 6);
+  }, [activeDocs, folders, searchQuery]);
+
+  const selectDashboardSearchSuggestion = (suggestion) => {
+    setSearchFocused(false);
+    setSearchActiveIndex(-1);
+    setSearchQuery("");
+    setActiveTab("documents");
+    if (suggestion.kind === "folder") {
+      setSelectedFolderId(suggestion.id);
+      return;
+    }
+
+    setSelectedFolderId(suggestion.folderId || "all");
+    setHighlightedDocId(suggestion.id);
+    window.setTimeout(() => {
+      document.getElementById(`document-card-${suggestion.id}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 80);
+  };
+
+  const handleDashboardSearchKeyDown = (event) => {
+    if (event.key === "Escape") {
+      setSearchFocused(false);
+      setSearchActiveIndex(-1);
+      return;
+    }
+    if (event.key === "ArrowDown" && dashboardSearchSuggestions.length) {
+      event.preventDefault();
+      setSearchActiveIndex((current) => (current + 1) % dashboardSearchSuggestions.length);
+      return;
+    }
+    if (event.key === "ArrowUp" && dashboardSearchSuggestions.length) {
+      event.preventDefault();
+      setSearchActiveIndex((current) =>
+        current <= 0 ? dashboardSearchSuggestions.length - 1 : current - 1
+      );
+      return;
+    }
+    if (event.key === "Enter" && searchQuery.trim()) {
+      event.preventDefault();
+      if (searchActiveIndex >= 0 && dashboardSearchSuggestions[searchActiveIndex]) {
+        selectDashboardSearchSuggestion(dashboardSearchSuggestions[searchActiveIndex]);
+      } else {
+        setSelectedFolderId("all");
+        setActiveTab("documents");
+        setSearchFocused(false);
+      }
+    }
+  };
 
   // Calendar values for current month
   const calendarMeta = useMemo(() => {
@@ -728,30 +844,14 @@ export function MngWellDashboard() {
 
   const handleOpenUpload = () => {
     resetUploadState();
-    const body = document.body;
-    uploadBodyScrollState.current = {
-      scrollY: window.scrollY,
-      position: body.style.position,
-      top: body.style.top,
-      width: body.style.width,
-      overflow: body.style.overflow,
-      mainOverflowY: dashboardScrollRef.current?.style.overflowY ?? "",
-    };
+    captureModalScrollState();
     setUploadOpen(true);
   };
 
   const handleOpenUploadInFolder = (folderId) => {
     resetUploadState();
     setUploadFolderId(folderId);
-    const body = document.body;
-    uploadBodyScrollState.current = {
-      scrollY: window.scrollY,
-      position: body.style.position,
-      top: body.style.top,
-      width: body.style.width,
-      overflow: body.style.overflow,
-      mainOverflowY: dashboardScrollRef.current?.style.overflowY ?? "",
-    };
+    captureModalScrollState();
     setUploadOpen(true);
   };
 
@@ -1657,7 +1757,7 @@ export function MngWellDashboard() {
         </Drawer>
 
         {/* Main Workspace */}
-        <div ref={dashboardScrollRef} className="flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px]">
+        <div ref={dashboardScrollRef} className={`flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px] ${dashboardModalOpen ? "pointer-events-none" : ""}`}>
           {/* Top Bar */}
           <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white px-4 py-3 sm:px-6 lg:rounded-tl-[28px] lg:px-8">
             <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1669,21 +1769,274 @@ export function MngWellDashboard() {
                 <Menu className="h-5 w-5" />
               </IconButton>
 
-              <div className="relative w-full max-w-md">
+              <div
+                className="relative w-full max-w-md"
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    setSearchFocused(false);
+                    setSearchActiveIndex(-1);
+                  }
+                }}
+              >
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#747B89]" />
                 <input
                   type="search"
                   value={searchQuery}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={searchFocused && Boolean(searchQuery.trim())}
+                  aria-controls="dashboard-search-suggestions"
+                  aria-activedescendant={searchActiveIndex >= 0 ? `dashboard-search-option-${searchActiveIndex}` : undefined}
+                  onFocus={() => setSearchFocused(true)}
+                  onKeyDown={handleDashboardSearchKeyDown}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
-                    if (activeTab !== "documents" && e.target.value.trim()) {
-                      setActiveTab("documents");
-                    }
+                    setSearchActiveIndex(-1);
                   }}
                   placeholder="Search papers, folders, or policy numbers..."
                   aria-label="Search documents"
                   className="h-10 w-full rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] pl-10 pr-4 text-sm text-[#071A42] placeholder:text-[#747B89] focus:border-[#1557E8] focus:bg-white focus:outline-none"
                 />
+                <AnimatePresence>
+                  {searchFocused && searchQuery.trim() && (
+                    <motion.div
+                      key="dashboard-search-suggestions"
+                      initial={{ opacity: 0, y: -6, scale: 0.99 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute left-0 right-0 top-[calc(100%+8px)] z-[1400] origin-top"
+                    >
+                      <Paper
+                        id="dashboard-search-suggestions"
+                        role="listbox"
+                        elevation={0}
+                        sx={{
+                          borderRadius: "14px",
+                          backgroundColor: "rgba(255, 255, 255, 0.88)",
+                          backgroundImage:
+                            "linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 250, 254, 0.86) 100%)",
+                          backdropFilter: "blur(24px) saturate(180%)",
+                          WebkitBackdropFilter: "blur(24px) saturate(180%)",
+                          border: "1px solid rgba(255, 255, 255, 0.95)",
+                          boxShadow:
+                            "0 20px 48px -12px rgba(7, 26, 66, 0.18), 0 0 0 1px rgba(7, 26, 66, 0.08), inset 0 1px 0 rgba(255, 255, 255, 1)",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            px: 2,
+                            py: 1,
+                            borderBottom: "1px solid rgba(7, 26, 66, 0.06)",
+                            backgroundColor: "rgba(248, 250, 254, 0.65)",
+                          }}
+                        >
+                          <Typography
+                            sx={{
+                              fontSize: "0.75rem",
+                              fontWeight: 500,
+                              color: "#536078",
+                            }}
+                          >
+                            Suggested results
+                          </Typography>
+                          {dashboardSearchSuggestions.length > 0 && (
+                            <Typography
+                              sx={{
+                                fontSize: "0.75rem",
+                                color: "#747B89",
+                                fontVariantNumeric: "tabular-nums",
+                              }}
+                            >
+                              {dashboardSearchSuggestions.length} found
+                            </Typography>
+                          )}
+                        </Box>
+
+                        {dashboardSearchSuggestions.length ? (
+                          <List disablePadding sx={{ p: "6px" }}>
+                            {dashboardSearchSuggestions.map((suggestion, index) => {
+                              const ResultIcon =
+                                suggestion.kind === "folder" ? FolderOpen : FileText;
+                              const isActive = searchActiveIndex === index;
+                              return (
+                                <ListItemButton
+                                  key={`${suggestion.kind}-${suggestion.id}`}
+                                  id={`dashboard-search-option-${index}`}
+                                  role="option"
+                                  aria-selected={isActive}
+                                  selected={isActive}
+                                  onMouseDown={(event) => event.preventDefault()}
+                                  onMouseEnter={() => setSearchActiveIndex(index)}
+                                  onClick={() =>
+                                    selectDashboardSearchSuggestion(suggestion)
+                                  }
+                                  sx={{
+                                    gap: 1.5,
+                                    px: 1.25,
+                                    py: 1,
+                                    borderRadius: "10px",
+                                    transition:
+                                      "background-color 150ms ease, box-shadow 150ms ease",
+                                    backgroundColor: isActive
+                                      ? "rgba(21, 87, 232, 0.08) !important"
+                                      : "transparent",
+                                    "&:hover": {
+                                      backgroundColor: "rgba(7, 26, 66, 0.04)",
+                                    },
+                                  }}
+                                >
+                                  <Box
+                                    sx={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      width: 36,
+                                      height: 36,
+                                      flexShrink: 0,
+                                      borderRadius: "8px",
+                                      border: "1px solid",
+                                      borderColor: isActive
+                                        ? "rgba(21, 87, 232, 0.24)"
+                                        : "rgba(7, 26, 66, 0.08)",
+                                      backgroundColor: isActive
+                                        ? "rgba(21, 87, 232, 0.1)"
+                                        : "rgba(255, 255, 255, 0.9)",
+                                      color: isActive ? "#1557E8" : "#536078",
+                                    }}
+                                  >
+                                    <ResultIcon className="h-4 w-4" strokeWidth={1.5} />
+                                  </Box>
+                                  <ListItemText
+                                    primary={suggestion.title}
+                                    secondary={suggestion.subtitle}
+                                    sx={{ my: 0, minWidth: 0 }}
+                                    slotProps={{
+                                      primary: {
+                                        noWrap: true,
+                                        sx: {
+                                          fontSize: "0.875rem",
+                                          fontWeight: 500,
+                                          color: "#071A42",
+                                          lineHeight: 1.35,
+                                        },
+                                      },
+                                      secondary: {
+                                        noWrap: true,
+                                        sx: {
+                                          fontSize: "0.75rem",
+                                          color: "#747B89",
+                                          lineHeight: 1.35,
+                                          mt: "1px",
+                                        },
+                                      },
+                                    }}
+                                  />
+                                  <Box
+                                    sx={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 1,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <Chip
+                                      label={
+                                        suggestion.kind === "folder" ? "Folder" : "Paper"
+                                      }
+                                      size="small"
+                                      sx={{
+                                        height: 22,
+                                        borderRadius: "6px",
+                                        fontSize: "0.75rem",
+                                        fontWeight: 500,
+                                        backgroundColor: isActive
+                                          ? "rgba(255, 255, 255, 0.9)"
+                                          : "rgba(248, 250, 254, 0.9)",
+                                        border: "1px solid rgba(7, 26, 66, 0.08)",
+                                        color: isActive ? "#1557E8" : "#536078",
+                                        "& .MuiChip-label": { px: 1 },
+                                      }}
+                                    />
+                                    {isActive && (
+                                      <ArrowRight
+                                        className="h-3.5 w-3.5 text-[#1557E8]"
+                                        strokeWidth={1.5}
+                                      />
+                                    )}
+                                  </Box>
+                                </ListItemButton>
+                              );
+                            })}
+                          </List>
+                        ) : (
+                          <Box sx={{ px: 2, py: 2.25 }}>
+                            <Typography sx={{ fontSize: "0.875rem", color: "#536078" }}>
+                              No matching papers or folders. Press Enter to search all
+                              documents
+                            </Typography>
+                          </Box>
+                        )}
+
+                        <Divider sx={{ borderColor: "rgba(7, 26, 66, 0.06)" }} />
+                        <ListItemButton
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            setSelectedFolderId("all");
+                            setActiveTab("documents");
+                            setSearchFocused(false);
+                          }}
+                          sx={{
+                            px: 2,
+                            py: 1.125,
+                            justifyContent: "space-between",
+                            backgroundColor: "rgba(248, 250, 254, 0.65)",
+                            "&:hover": {
+                              backgroundColor: "rgba(21, 87, 232, 0.07)",
+                            },
+                          }}
+                        >
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                            <Search
+                              className="h-3.5 w-3.5 shrink-0 text-[#1557E8]"
+                              strokeWidth={1.5}
+                            />
+                            <Typography
+                              sx={{
+                                fontSize: "0.8125rem",
+                                fontWeight: 500,
+                                color: "#1557E8",
+                              }}
+                            >
+                              Search all documents for &ldquo;{searchQuery.trim()}&rdquo;
+                            </Typography>
+                          </Box>
+                          <Box
+                            component="kbd"
+                            sx={{
+                              fontFamily: "inherit",
+                              fontSize: "0.6875rem",
+                              fontWeight: 500,
+                              color: "#536078",
+                              backgroundColor: "rgba(255, 255, 255, 0.9)",
+                              border: "1px solid rgba(7, 26, 66, 0.12)",
+                              borderRadius: "5px",
+                              px: "6px",
+                              py: "2px",
+                              lineHeight: 1.2,
+                            }}
+                          >
+                            Enter
+                          </Box>
+                        </ListItemButton>
+                      </Paper>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
 
@@ -2234,6 +2587,7 @@ export function MngWellDashboard() {
                           setNewFolderName("");
                           setNewFolderScope("personal");
                           setFolderError("");
+                          captureModalScrollState();
                           setNewFolderOpen(true);
                         } else {
                           handleOpenUploadInFolder(selectedFolderId);
@@ -2332,7 +2686,7 @@ export function MngWellDashboard() {
                     ) : (
                       filteredDocs.map((doc) => {
                         const isPdf = doc.fileName?.toLowerCase().endsWith(".pdf");
-                        return <Paper key={doc.id} elevation={0} sx={{ border: highlightedDocId === doc.id ? "2px solid #1557E8" : "1px solid #E7EAF0", borderRadius: 2.5, backgroundColor: "#FFFFFF", p: 1.25, minWidth: 0 }}>
+                        return <Paper id={`document-card-${doc.id}`} key={doc.id} elevation={0} sx={{ border: highlightedDocId === doc.id ? "2px solid #1557E8" : "1px solid #E7EAF0", borderRadius: 2.5, backgroundColor: "#FFFFFF", p: 1.25, minWidth: 0 }}>
                           <button type="button" onClick={() => openDocumentDetails(doc)} className="block w-full overflow-hidden rounded-lg border border-[#E7EAF0] bg-[#F8F9FC]" aria-label={`Preview ${doc.title}`}>
                             {doc.fileUrl && !isPdf ? <img src={doc.fileUrl} alt={`Preview of ${doc.title}`} className="h-28 w-full object-cover" /> : <div className="flex h-28 items-center justify-center text-[#1557E8]"><FileText className="h-8 w-8" />{isPdf && <span className="ml-2 text-xs font-semibold">PDF</span>}</div>}
                           </button>
@@ -2439,7 +2793,7 @@ export function MngWellDashboard() {
                   </div>
                 </div>
 
-                <Dialog open={chatHistoryOpen} onClose={() => setChatHistoryOpen(false)} fullWidth maxWidth="sm">
+                <Dialog disableScrollLock open={chatHistoryOpen} onClose={() => setChatHistoryOpen(false)} fullWidth maxWidth="sm">
                   <DialogTitle sx={{ borderBottom: "1px solid #EEF0F4", pb: 2.25 }}>
                     <div className="flex items-center gap-3">
                       <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]"><Clock className="h-5 w-5" /></span>
@@ -2490,7 +2844,7 @@ export function MngWellDashboard() {
                   </DialogActions>
                 </Dialog>
 
-                <Dialog open={clearChatHistoryOpen} onClose={() => setClearChatHistoryOpen(false)} fullWidth maxWidth="xs">
+                <Dialog disableScrollLock open={clearChatHistoryOpen} onClose={() => setClearChatHistoryOpen(false)} fullWidth maxWidth="xs">
                   <DialogTitle sx={{ color: "#071A42", fontWeight: 700 }}>Clear chat history?</DialogTitle>
                   <DialogContent>
                     <p className="text-sm leading-6 text-[#596273]">This removes all questions and answers from this session.</p>
@@ -3416,6 +3770,7 @@ export function MngWellDashboard() {
       </div>
 
       <Dialog
+        disableScrollLock
         open={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}
         fullWidth
@@ -3480,10 +3835,22 @@ export function MngWellDashboard() {
       {/* TWO-STEP UPLOAD & OCR REVIEW DIALOG (UNSAVED UNTIL SAVE PAPER)     */}
       {/* ================================================================== */}
       <Dialog
+        disableScrollLock
         open={uploadOpen}
         onClose={handleCloseUpload}
         fullWidth
         maxWidth={uploadStep === "pick" ? "sm" : "md"}
+        sx={{
+          "@media (max-width: 599px)": {
+            "& .MuiDialog-paper": {
+              boxSizing: "border-box",
+              width: "calc(100vw - 24px)",
+              maxWidth: "calc(100vw - 24px)",
+              margin: "12px",
+              overflowX: "hidden",
+            },
+          },
+        }}
       >
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
           {uploadStep === "pick"
@@ -3594,8 +3961,8 @@ export function MngWellDashboard() {
         )}
 
         {uploadStep === "review" && (
-          <form onSubmit={handleSaveUpload}>
-            <DialogContent sx={{ display: "grid", gap: 2, pt: 1, maxHeight: "70vh", overflowY: "auto" }}>
+          <form onSubmit={handleSaveUpload} className="min-w-0 w-full">
+            <DialogContent sx={{ display: "grid", gap: 2, pt: 1, maxHeight: "70vh", overflowY: "auto", overflowX: "hidden", minWidth: 0, boxSizing: "border-box", "& > *": { minWidth: 0, maxWidth: "100%" } }}>
               <div className="flex items-center justify-between rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] px-3.5 py-2.5 text-xs">
                 <span className="truncate font-semibold text-[#071A42]">
                   File: {uploadFile?.name}
@@ -3609,7 +3976,7 @@ export function MngWellDashboard() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-start">
+              <div className="grid min-w-0 w-full grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-start">
                 <section className="min-w-0">
                   <h3 className="mb-2 text-sm font-semibold text-[#071A42]">Uploaded document</h3>
                   {uploadFile?.type === "application/pdf" || uploadFile?.name?.toLowerCase().endsWith(".pdf") ? (
@@ -3637,7 +4004,7 @@ export function MngWellDashboard() {
                 }
               />
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                 <TextField
                   select
                   label="Document type"
@@ -3788,7 +4155,7 @@ export function MngWellDashboard() {
         )}
       </Dialog>
 
-      <Dialog open={Boolean(detailDoc)} onClose={() => !detailSaving && setDetailDoc(null)} fullWidth maxWidth="xl">
+      <Dialog disableScrollLock open={Boolean(detailDoc)} onClose={() => !detailSaving && setDetailDoc(null)} fullWidth maxWidth="xl">
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>{detailDoc?.title || "Document details"}</DialogTitle>
         {detailDoc && <DialogContent sx={{ maxHeight: "68vh", overflowY: "auto" }}>
           <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
@@ -3822,13 +4189,13 @@ export function MngWellDashboard() {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={Boolean(documentDeleteTarget)} onClose={() => !documentDeleting && setDocumentDeleteTarget(null)} maxWidth="xs" fullWidth>
+      <Dialog disableScrollLock open={Boolean(documentDeleteTarget)} onClose={() => !documentDeleting && setDocumentDeleteTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Delete document?</DialogTitle>
         <DialogContent><p className="text-sm leading-relaxed text-[#536078]">This permanently removes <strong>{documentDeleteTarget?.title}</strong> and its stored file.</p></DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setDocumentDeleteTarget(null)} disabled={documentDeleting} variant="outlined" sx={cancelActionSx}>Cancel</Button><Button color="error" variant="contained" onClick={handleDeleteDocument} disabled={documentDeleting} disableElevation sx={{ textTransform: "none" }}>{documentDeleting ? "Deleting…" : "Delete document"}</Button></DialogActions>
       </Dialog>
 
-      <Dialog open={Boolean(renameFolderTarget)} onClose={() => !folderRenaming && setRenameFolderTarget(null)} maxWidth="xs" fullWidth>
+      <Dialog disableScrollLock open={Boolean(renameFolderTarget)} onClose={() => !folderRenaming && setRenameFolderTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Rename folder</DialogTitle>
         <form onSubmit={handleRenameFolder}>
           <DialogContent sx={{ display: "grid", gap: 2 }}>
@@ -3842,7 +4209,7 @@ export function MngWellDashboard() {
         </form>
       </Dialog>
 
-      <Dialog open={Boolean(deleteFolderTarget)} onClose={() => !folderDeleting && setDeleteFolderTarget(null)} maxWidth="xs" fullWidth>
+      <Dialog disableScrollLock open={Boolean(deleteFolderTarget)} onClose={() => !folderDeleting && setDeleteFolderTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Remove folder?</DialogTitle>
         <DialogContent>
           <p className="text-sm leading-relaxed text-[#536078]">
@@ -3859,6 +4226,7 @@ export function MngWellDashboard() {
       {/* MARK RENEWED & ARCHIVE OLD COPY DIALOG                             */}
       {/* ================================================================== */}
       <Dialog
+        disableScrollLock
         open={Boolean(renewDoc)}
         onClose={() => setRenewDoc(null)}
         fullWidth
@@ -3920,6 +4288,7 @@ export function MngWellDashboard() {
       {/* PRIVACY & DATA CONTROLS DIALOG                                     */}
       {/* ================================================================== */}
       <Dialog
+        disableScrollLock
         open={privacyOpen}
         onClose={() => setPrivacyOpen(false)}
         fullWidth
