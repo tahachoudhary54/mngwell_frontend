@@ -22,6 +22,8 @@ import Snackbar from "@mui/material/Snackbar";
 import LinearProgress from "@mui/material/LinearProgress";
 import IconButton from "@mui/material/IconButton";
 import Divider from "@mui/material/Divider";
+import Popover from "@mui/material/Popover";
+import Tooltip from "@mui/material/Tooltip";
 import Box from "@mui/material/Box";
 import List from "@mui/material/List";
 import ListItemButton from "@mui/material/ListItemButton";
@@ -53,6 +55,8 @@ import {
   Download,
   Trash2,
   Lock,
+  GitFork,
+  Info,
   LogOut,
   Users,
   GitBranch,
@@ -80,10 +84,92 @@ import {
   calculateAgeFromDob,
 } from "@/lib/documentOcr";
 import { AiOcrScanExperience } from "@/components/dashboard/AiOcrScanExperience";
+import { DocumentRelationshipGraph } from "@/components/dashboard/DocumentRelationshipGraph";
+
+const PAGE_INFO = {
+  dashboard: {
+    title: "Dashboard",
+    summary:
+      "Your home screen for everything important. See upcoming expiry dates, quick actions, and your monthly calendar at a glance.",
+    tips: [
+      "Upload a paper in one click",
+      "Check Needs Attention for urgent renewals",
+      "Click any highlighted date on the calendar",
+    ],
+  },
+  documents: {
+    title: "Documents & Folders",
+    summary:
+      "Store and organize all your papers in folders. Upload photos or PDFs and MngWell reads key details for you.",
+    tips: [
+      "Create folders for personal or family papers",
+      "Click any paper to view or edit details",
+      "Review any mismatched details flagged by MngWell",
+    ],
+  },
+  graph: {
+    title: "Record Graph",
+    summary:
+      "See how your saved papers connect—like your car RC, insurance, and driving licence—or link any two records yourself.",
+    tips: [
+      "Click any document node to see its connections",
+      "Filter by Same vehicle, Same holder, or Shared ID",
+      "Link any two papers manually from the right panel",
+    ],
+  },
+  assistant: {
+    title: "Smart Helper",
+    summary:
+      "Ask questions about your own saved papers in plain words. Every answer shows which document it came from.",
+    tips: [
+      "Ask about expiry dates, policy numbers, or addresses",
+      "Click the source link to open the original paper",
+      "Start a new chat anytime",
+    ],
+  },
+  reminders: {
+    title: "Expiry & Reminders",
+    summary:
+      "Choose when and how MngWell reminds you before a document expires so you never miss a renewal.",
+    tips: [
+      "Pick 30, 7, or 2 days before expiry",
+      "Turn on Email, Website, or WhatsApp reminders",
+      "Click Save reminder settings after making changes",
+    ],
+  },
+  notifications: {
+    title: "Notifications",
+    summary:
+      "See your due renewal alerts and important updates from MngWell in one place.",
+    tips: [
+      "Check due expiry alerts at the top",
+      "Open Renewal Help for step-by-step guidance",
+    ],
+  },
+  renewal: {
+    title: "Renewal Help",
+    summary:
+      "Follow simple step-by-step checklists and official links to renew common documents like passports, licences, and insurance.",
+    tips: [
+      "Pick a document guide to see steps and required papers",
+      "Upload your renewed copy in Documents when done",
+    ],
+  },
+  plans: {
+    title: "Plans & Invoices",
+    summary:
+      "View your current plan, compare Free and Premium features, and check or download your invoices.",
+    tips: [
+      "Free includes 2 folders with up to 5 files each",
+      "Premium unlocks family folders and WhatsApp reminders",
+    ],
+  },
+};
 
 const NAV_ITEMS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
   { id: "documents", label: "Documents & Folders", icon: FolderOpen },
+  { id: "graph", label: "Record Graph", icon: GitFork },
   { id: "assistant", label: "Smart Helper", icon: Sparkles },
   { id: "reminders", label: "Expiry & Reminders", icon: BellRing },
   { id: "notifications", label: "Notifications", icon: Bell },
@@ -170,6 +256,7 @@ function loadRazorpayCheckout() {
 export function MngWellDashboard() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("dashboard");
+  const [pageInfoAnchor, setPageInfoAnchor] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileBodyScrollState = useRef(null);
   const modalBodyScrollState = useRef(null);
@@ -346,9 +433,10 @@ export function MngWellDashboard() {
   }, [dashboardModalOpen, captureModalScrollState]);
 
   const searchSuggestionsOpen = Boolean(searchFocused && searchQuery.trim());
+  const overlayScrollLocked = Boolean(searchSuggestionsOpen || pageInfoAnchor);
 
   useEffect(() => {
-    if (!searchSuggestionsOpen || dashboardModalOpen) return undefined;
+    if (!overlayScrollLocked || dashboardModalOpen) return undefined;
 
     const body = document.body;
     const main = dashboardScrollRef.current;
@@ -375,7 +463,7 @@ export function MngWellDashboard() {
       if (main) main.style.overflowY = previous.mainOverflowY;
       window.scrollTo(0, previous.scrollY);
     };
-  }, [searchSuggestionsOpen, dashboardModalOpen]);
+  }, [overlayScrollLocked, dashboardModalOpen]);
 
   useEffect(() => {
     const token = getToken();
@@ -1679,6 +1767,7 @@ export function MngWellDashboard() {
                 type="button"
                 onClick={() => {
                   setActiveTab(item.id);
+                  setPageInfoAnchor(null);
                   setMobileMenuOpen(false);
                 }}
                 className={`relative flex w-full items-center gap-3 px-4 py-3 text-left text-sm transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2868F5] ${
@@ -2106,6 +2195,176 @@ export function MngWellDashboard() {
             </div>
 
             <div className="flex items-center gap-2.5">
+              <Tooltip title="How this page works" arrow>
+                <Button
+                  size="small"
+                  aria-label="About this page"
+                  onClick={(event) => setPageInfoAnchor(event.currentTarget)}
+                  sx={{
+                    minWidth: { xs: 38, sm: "auto" },
+                    width: { xs: 38, sm: "auto" },
+                    height: 38,
+                    px: { xs: 0, sm: 1.5 },
+                    gap: 0.75,
+                    borderRadius: "10px",
+                    textTransform: "none",
+                    fontSize: "0.8125rem",
+                    fontWeight: 600,
+                    border: "1px solid",
+                    borderColor: pageInfoAnchor ? "#1557E8" : "#C7D7FE",
+                    backgroundColor: pageInfoAnchor ? "#1557E8" : "#EEF3FF",
+                    color: pageInfoAnchor ? "#FFFFFF" : "#1557E8",
+                    boxShadow: "none",
+                    "&:hover": {
+                      borderColor: "#1557E8",
+                      backgroundColor: pageInfoAnchor ? "#0D43BD" : "#E0EAFF",
+                      color: pageInfoAnchor ? "#FFFFFF" : "#0D43BD",
+                      boxShadow: "none",
+                    },
+                    "&:focus-visible": {
+                      outline: "2px solid #1557E8",
+                      outlineOffset: "2px",
+                    },
+                  }}
+                >
+                  <Info className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Guide</span>
+                </Button>
+              </Tooltip>
+              <Popover
+                open={Boolean(pageInfoAnchor)}
+                anchorEl={pageInfoAnchor}
+                onClose={() => setPageInfoAnchor(null)}
+                anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                transformOrigin={{ vertical: "top", horizontal: "right" }}
+                slotProps={{
+                  backdrop: {
+                    sx: { touchAction: "none" },
+                  },
+                  paper: {
+                    elevation: 0,
+                    sx: {
+                      mt: 1,
+                      width: "min(340px, calc(100vw - 24px))",
+                      borderRadius: "12px",
+                      border: "1px solid #E7EAF0",
+                      backgroundColor: "#FFFFFF",
+                      boxShadow: "0 12px 32px -8px rgba(7, 26, 66, 0.14)",
+                      overflow: "hidden",
+                    },
+                  },
+                }}
+              >
+                {(() => {
+                  const info = PAGE_INFO[activeTab] || PAGE_INFO.dashboard;
+                  return (
+                    <Box>
+                      <Box
+                        sx={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 1.5,
+                          px: 2.5,
+                          py: 1.75,
+                          backgroundColor: "#F8F9FC",
+                          borderBottom: "1px solid #E7EAF0",
+                        }}
+                      >
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
+                          <Box
+                            sx={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              width: 28,
+                              height: 28,
+                              borderRadius: "8px",
+                              backgroundColor: "#EEF3FF",
+                              border: "1px solid #C7D7FE",
+                              color: "#1557E8",
+                            }}
+                          >
+                            <Info className="h-4 w-4" strokeWidth={1.75} />
+                          </Box>
+                          <Typography
+                            sx={{
+                              fontSize: "0.875rem",
+                              fontWeight: 600,
+                              color: "#071A42",
+                            }}
+                          >
+                            {info.title}
+                          </Typography>
+                        </Box>
+                        <IconButton
+                          size="small"
+                          aria-label="Close page info"
+                          onClick={() => setPageInfoAnchor(null)}
+                          sx={{ color: "#747B89", p: 0.5, borderRadius: "8px" }}
+                        >
+                          <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        </IconButton>
+                      </Box>
+                      <Box sx={{ px: 2.5, py: 2 }}>
+                        <Typography
+                          sx={{
+                            fontSize: "0.8125rem",
+                            lineHeight: 1.6,
+                            color: "#536078",
+                          }}
+                        >
+                          {info.summary}
+                        </Typography>
+                        {info.tips?.length > 0 && (
+                          <Box
+                            component="ul"
+                            sx={{
+                              m: 0,
+                              p: 0,
+                              mt: 2,
+                              pt: 2,
+                              borderTop: "1px solid #E7EAF0",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 1.25,
+                              listStyle: "none",
+                            }}
+                          >
+                            {info.tips.map((tip) => (
+                              <Box
+                                component="li"
+                                key={tip}
+                                sx={{
+                                  display: "flex",
+                                  alignItems: "flex-start",
+                                  gap: 1.25,
+                                  fontSize: "0.75rem",
+                                  color: "#071A42",
+                                  lineHeight: 1.5,
+                                }}
+                              >
+                                <Box
+                                  component="span"
+                                  sx={{
+                                    mt: "6px",
+                                    width: 6,
+                                    height: 6,
+                                    borderRadius: "50%",
+                                    backgroundColor: "#1557E8",
+                                    flexShrink: 0,
+                                  }}
+                                />
+                                <span>{tip}</span>
+                              </Box>
+                            ))}
+                          </Box>
+                        )}
+                      </Box>
+                    </Box>
+                  );
+                })()}
+              </Popover>
               <Button
                 variant="outlined"
                 size="small"
@@ -2807,6 +3066,22 @@ export function MngWellDashboard() {
                   </div>}
                 </div>
               </div>
+            )}
+
+            {activeTab === "graph" && (
+              <DocumentRelationshipGraph
+                allowed={currentPlan.relationshipGraphAllowed !== false}
+                onUpgrade={() => setActiveTab("plans")}
+                onBanner={setBanner}
+                onOpenDocument={(docId) => {
+                  const found = documents.find((d) => String(d.id) === String(docId));
+                  if (found) {
+                    setDetailDoc(found);
+                  } else {
+                    setActiveTab("documents");
+                  }
+                }}
+              />
             )}
 
             {/* ============================================================ */}

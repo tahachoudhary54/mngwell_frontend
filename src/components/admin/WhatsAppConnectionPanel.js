@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Pagination from "@mui/material/Pagination";
 import {
   CheckCircle2,
   AlertCircle,
@@ -60,7 +61,11 @@ export function WhatsAppConnectionPanel({ onNotice, onError, onAuthError }) {
   const [status, setStatus] = useState(null);
   const [qrState, setQrState] = useState(null);
   const [logs, setLogs] = useState([]);
+  const [logsPage, setLogsPage] = useState(1);
+  const [logsTotalPages, setLogsTotalPages] = useState(1);
+  const [logsTotal, setLogsTotal] = useState(0);
   const [upcomingReminders, setUpcomingReminders] = useState([]);
+  const [remindersPage, setRemindersPage] = useState(1);
   const [reminderPolicy, setReminderPolicy] = useState({
     autoRemindersEnabled: false,
     allowlist: [],
@@ -80,7 +85,11 @@ export function WhatsAppConnectionPanel({ onNotice, onError, onAuthError }) {
       const [statusData, qrData, logsData, remindersData] = await Promise.all([
         apiFetch("/api/admin/whatsapp/status"),
         apiFetch("/api/admin/whatsapp/qr").catch(() => null),
-        apiFetch("/api/admin/whatsapp/logs?limit=15").catch(() => ({ logs: [] })),
+        apiFetch(`/api/admin/whatsapp/logs?page=${logsPage}&limit=5`).catch(() => ({
+          logs: [],
+          totalPages: 1,
+          total: 0,
+        })),
         apiFetch("/api/admin/whatsapp/reminders").catch(() => ({
           upcomingReminders: [],
           autoRemindersEnabled: false,
@@ -90,6 +99,8 @@ export function WhatsAppConnectionPanel({ onNotice, onError, onAuthError }) {
       setStatus(statusData);
       if (qrData) setQrState(qrData);
       setLogs(logsData?.logs || []);
+      setLogsTotalPages(logsData?.totalPages || 1);
+      setLogsTotal(logsData?.total || 0);
       setUpcomingReminders(remindersData?.upcomingReminders || []);
       setReminderPolicy({
         autoRemindersEnabled: Boolean(remindersData?.autoRemindersEnabled),
@@ -103,7 +114,7 @@ export function WhatsAppConnectionPanel({ onNotice, onError, onAuthError }) {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [onError]);
+  }, [logsPage, onError, onAuthError]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -213,6 +224,16 @@ export function WhatsAppConnectionPanel({ onNotice, onError, onAuthError }) {
   const currentStatus = status?.status || "disconnected";
   const meta = STATUS_META[currentStatus] || STATUS_META.disconnected;
   const qrDataUrl = qrState?.qrDataUrl || null;
+  const remindersPerPage = 5;
+  const remindersTotalPages = Math.max(
+    1,
+    Math.ceil(upcomingReminders.length / remindersPerPage)
+  );
+  const safeRemindersPage = Math.min(remindersPage, remindersTotalPages);
+  const pagedReminders = upcomingReminders.slice(
+    (safeRemindersPage - 1) * remindersPerPage,
+    safeRemindersPage * remindersPerPage
+  );
 
   return (
     <div className="space-y-6">
@@ -486,7 +507,7 @@ export function WhatsAppConnectionPanel({ onNotice, onError, onAuthError }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDF0F5]">
-                  {upcomingReminders.map((item) => (
+                  {pagedReminders.map((item) => (
                     <tr key={item.documentId}>
                       <td className="px-3 py-2.5">
                         <span className="block font-medium text-[#071A42]">{item.title}</span>
@@ -527,6 +548,21 @@ export function WhatsAppConnectionPanel({ onNotice, onError, onAuthError }) {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {remindersTotalPages > 1 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#EDF0F5] pt-4">
+              <span className="text-xs text-[#747B89]">
+                Page {safeRemindersPage} of {remindersTotalPages} ({upcomingReminders.length} total)
+              </span>
+              <Pagination
+                count={remindersTotalPages}
+                page={safeRemindersPage}
+                onChange={(_, page) => setRemindersPage(page)}
+                color="primary"
+                size="small"
+                shape="rounded"
+              />
             </div>
           )}
         </div>
@@ -592,6 +628,21 @@ export function WhatsAppConnectionPanel({ onNotice, onError, onAuthError }) {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {logsTotalPages > 1 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#EDF0F5] pt-4">
+              <span className="text-xs text-[#747B89]">
+                Page {logsPage} of {logsTotalPages} ({logsTotal} total)
+              </span>
+              <Pagination
+                count={logsTotalPages}
+                page={logsPage}
+                onChange={(_, page) => setLogsPage(page)}
+                color="primary"
+                size="small"
+                shape="rounded"
+              />
             </div>
           )}
         </div>

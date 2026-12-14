@@ -21,10 +21,11 @@ export const PLANS_CONFIG = {
       "Smart Helper questions across your own folders",
       "Email and in-website expiry reminders",
       "Choose 30-day, 7-day, and/or 2-day reminder timing",
+      "Document relationship graph connecting related records",
     ],
     whatsappAllowed: false,
     familyFoldersAllowed: false,
-    relationshipGraphAllowed: false,
+    relationshipGraphAllowed: true,
   },
   premium: {
     id: "premium",

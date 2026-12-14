@@ -5,11 +5,12 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import { Activity, ArrowLeft, Bell, BookOpen, CreditCard, FileText, LayoutDashboard, LifeBuoy, Lock, Menu, MessageSquare, Search, Settings, Shield, Users, X, Plus, Download, Save, Archive, RefreshCw } from "lucide-react";
+import Pagination from "@mui/material/Pagination";
 import { API_BASE, apiFetch, clearToken, getToken } from "@/lib/api";
 import { WhatsAppConnectionPanel } from "@/components/admin/WhatsAppConnectionPanel";
 
 const NAV = [
-  ["Overview", LayoutDashboard], ["User Management", Users], ["Invoices & Payments", CreditCard], ["Plans & Subscriptions", Shield], ["Renewal Guidance", BookOpen], ["Notifications", Bell], ["WhatsApp", MessageSquare], ["Support & Contact", LifeBuoy], ["Admin Activity & Settings", Settings],
+  ["Overview", LayoutDashboard], ["User Management", Users], ["Invoices & Payments", CreditCard], ["Plans & Subscriptions", Shield], ["Renewal Guidance", BookOpen], ["Notifications", Bell], ["WhatsApp", MessageSquare], ["Support & Contact", LifeBuoy], ["Activity Logs", Activity], ["Admin Activity & Settings", Settings],
 ];
 const SEARCH_ICONS = { user: Users, invoice: CreditCard, guide: BookOpen, support: LifeBuoy };
 const money = (n, currency="INR") => new Intl.NumberFormat("en-IN", { style:"currency", currency, maximumFractionDigits:2 }).format(Number(n||0));
@@ -33,7 +34,7 @@ export default function AdminPage(){
   const [invoices,setInvoices]=useState([]),[invoiceQuery,setInvoiceQuery]=useState(""),[invoiceOpen,setInvoiceOpen]=useState(false),[plans,setPlans]=useState({}),[planHistory,setPlanHistory]=useState([]),[planRevision,setPlanRevision]=useState(1),[subscribers,setSubscribers]=useState({});
   const [verifyingInvoice,setVerifyingInvoice]=useState(null),[paymentReference,setPaymentReference]=useState(""),[paymentSaving,setPaymentSaving]=useState(false);
   const [guides,setGuides]=useState([]),[guideQuery,setGuideQuery]=useState(""),[editingGuide,setEditingGuide]=useState(null),[guideHistory,setGuideHistory]=useState([]);
-  const [announcements,setAnnouncements]=useState([]),[tickets,setTickets]=useState([]),[ticketFilter,setTicketFilter]=useState(""),[ticketQuery,setTicketQuery]=useState(""),[activity,setActivity]=useState([]),[settings,setSettings]=useState(null);
+  const [announcements,setAnnouncements]=useState([]),[tickets,setTickets]=useState([]),[ticketFilter,setTicketFilter]=useState(""),[ticketQuery,setTicketQuery]=useState(""),[activity,setActivity]=useState([]),[logPage,setLogPage]=useState(1),[logTotal,setLogTotal]=useState(0),[logTotalPages,setLogTotalPages]=useState(1),[settings,setSettings]=useState(null);
   const [passwordForm,setPasswordForm]=useState({currentPassword:"",newPassword:""});
   const [globalSearch,setGlobalSearch]=useState(""),[searchResults,setSearchResults]=useState([]),[searchOpen,setSearchOpen]=useState(false),[searchLoading,setSearchLoading]=useState(false);
 
@@ -47,10 +48,11 @@ export default function AdminPage(){
       if(target==="Renewal Guidance") { const qs=new URLSearchParams();if(guideQuery)qs.set("q",guideQuery);setGuides((await apiFetch(`/api/admin/guides?${qs}`)).guides||[]); }
       if(target==="Notifications") setAnnouncements((await apiFetch("/api/admin/announcements")).announcements||[]);
       if(target==="Support & Contact") { const qs=new URLSearchParams();if(ticketFilter)qs.set("status",ticketFilter);if(ticketQuery)qs.set("q",ticketQuery);setTickets((await apiFetch(`/api/admin/support?${qs}`)).tickets||[]); }
+      if(target==="Activity Logs") { const d=await apiFetch(`/api/admin/activity?page=${logPage}&limit=10`);setActivity(d.activity||[]);setLogTotal(d.total||0);setLogTotalPages(d.totalPages||1); }
       if(target==="Admin Activity & Settings") { const [a,s]=await Promise.all([apiFetch("/api/admin/activity"),apiFetch("/api/admin/settings")]);setActivity(a.activity||[]);setSettings(s); }
     }catch(err){setError(err.message);if(/Authentication|required|session|permission|Admin/i.test(err.message)){clearToken();router.replace("/login");}}
     finally{setBusy(false);}
-  },[section,userQuery,userPlan,userStatus,userFrom,userTo,invoiceQuery,guideQuery,ticketFilter,ticketQuery,router]);
+  },[section,userQuery,userPlan,userStatus,userFrom,userTo,invoiceQuery,guideQuery,ticketFilter,ticketQuery,logPage,router]);
 
   useEffect(()=>{if(!getToken()){router.replace("/login");return;}apiFetch("/api/auth/me").then(({user:me})=>{if(me?.role!=="admin"){router.replace("/dashboard");return;}setUser(me);setLoading(false);}).catch(()=>{clearToken();router.replace("/login");});},[router]);
   useEffect(()=>{if(!user)return;const timer=window.setTimeout(()=>{load(section);},0);return()=>window.clearTimeout(timer);},[user,section,load]);
@@ -138,11 +140,144 @@ export default function AdminPage(){
           <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#1557E8]">MngWell administration</p><h1 className="mt-1 text-2xl font-bold tracking-tight text-[#071A42] sm:text-3xl">{section}</h1><p className="mt-1.5 text-sm text-[#747B89]">Manage accounts and platform operations from one secure workspace.</p></div></div>
           {section==="Plans & Subscriptions"&&<div className="flex flex-wrap gap-2"><Button tone="light" onClick={()=>{setUserPlan("free");setSection("User Management");}}>View Free plan users ({subscribers.free||0})</Button><Button tone="light" onClick={()=>{setUserPlan("premium");setSection("User Management");}}>View Premium plan users ({subscribers.premium||0})</Button></div>}
           {error&&<div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}<button onClick={()=>setError("")}><X size={16}/></button></div>}{notice&&<div className="rounded-xl border border-blue-200 bg-[#EEF3FF] px-4 py-3 text-sm font-medium text-[#1349B8]">{notice}</div>}
-          {busy&&<div className="h-1 overflow-hidden rounded-full bg-blue-100"><div className="h-full w-1/3 animate-pulse rounded-full bg-[#1557E8]"/></div>}
           {section==="Overview"&&<>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{[["Total users",metric.totalUsers,Users],["Active users",metric.activeUsers,Activity],["Suspended users",metric.suspendedUsers,Shield],["Free plan",metric.freeUsers,Users],["Premium plan",metric.premiumUsers,Shield],["Active subscriptions",metric.activeSubscriptions,CreditCard],["Total invoices",metric.totalInvoices,FileText],["Pending payments",metric.pendingPayments,CreditCard],["Collected revenue",collectedByCurrency,CreditCard]].map(([label,value,Icon])=><div key={label} className="rounded-2xl border border-[#E3E8F0] bg-white p-5 shadow-[0_4px_18px_rgba(7,26,66,.035)]"><div className="flex items-center justify-between"><span className="text-sm font-medium text-[#747B89]">{label}</span><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#EEF3FF] text-[#1557E8]"><Icon size={17}/></span></div><p className="mt-4 text-2xl font-bold text-[#071A42]">{value??"—"}</p></div>)}</div>
+            <div className="grid gap-5 lg:grid-cols-2">
+              <Panel
+                title="Users & Plans"
+                description="Registered accounts, status, and plan distribution"
+                action={
+                  <span className="rounded-lg border border-[#DCE6FA] bg-[#EEF3FF] px-3 py-1.5 text-xs font-semibold tabular-nums text-[#1557E8]">
+                    {metric.totalUsers ?? 0} total
+                  </span>
+                }
+              >
+                <div className="divide-y divide-[#EDF0F5]">
+                  {[
+                    ["Total users", metric.totalUsers, Users],
+                    ["Active users", metric.activeUsers, Activity],
+                    ["Suspended users", metric.suspendedUsers, Shield],
+                    ["Free plan", metric.freeUsers, Users],
+                    ["Premium plan", metric.premiumUsers, Shield],
+                  ].map(([label, value, Icon]) => (
+                    <div
+                      key={label}
+                      className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-[#E3E8F0] bg-[#F8FAFC] text-[#536078]">
+                          <Icon size={16} strokeWidth={1.75} />
+                        </span>
+                        <span className="text-sm font-medium text-[#344054]">
+                          {label}
+                        </span>
+                      </div>
+                      <span className="text-lg font-bold tabular-nums text-[#071A42]">
+                        {value ?? "—"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </Panel>
+
+              <Panel
+                title="Payments & Subscriptions"
+                description="Active subscriptions, invoice volume, and collected revenue"
+                action={
+                  <span className="rounded-lg border border-[#DCE6FA] bg-[#EEF3FF] px-3 py-1.5 text-xs font-semibold tabular-nums text-[#1557E8]">
+                    {collectedByCurrency}
+                  </span>
+                }
+              >
+                <div className="divide-y divide-[#EDF0F5]">
+                  {[
+                    ["Active subscriptions", metric.activeSubscriptions, Shield],
+                    ["Total invoices", metric.totalInvoices, FileText],
+                    ["Pending payments", metric.pendingPayments, CreditCard],
+                    ["Collected revenue", collectedByCurrency, CreditCard],
+                  ].map(([label, value, Icon], idx) => (
+                    <div
+                      key={label}
+                      className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={cx(
+                            "grid h-9 w-9 shrink-0 place-items-center rounded-xl border",
+                            idx === 3
+                              ? "border-[#C7D7FE] bg-[#EEF3FF] text-[#1557E8]"
+                              : "border-[#E3E8F0] bg-[#F8FAFC] text-[#536078]"
+                          )}
+                        >
+                          <Icon size={16} strokeWidth={1.75} />
+                        </span>
+                        <span className="text-sm font-medium text-[#344054]">
+                          {label}
+                        </span>
+                      </div>
+                      <span
+                        className={cx(
+                          "text-lg font-bold tabular-nums",
+                          idx === 3 ? "text-[#1557E8]" : "text-[#071A42]"
+                        )}
+                      >
+                        {value ?? "—"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </Panel>
+            </div>
             <div className="grid gap-5 xl:grid-cols-3"><TrendPanel title="User registrations" subtitle="Daily new accounts · last 30 days" rows={overview?.registrationTrend||[]} mode="daily" color="bg-[#2868F5]"/><TrendPanel title="Paid subscriptions" subtitle="Verified paid invoices by month" rows={overview?.subscriptionTrend||[]} mode="monthly" color="bg-[#071A42]"/><Panel title="Current plan distribution" description="Active account plan assignments"><div className="grid grid-cols-2 gap-3"><div className="rounded-xl bg-[#F5F7FB] p-4"><span className="text-sm text-[#747B89]">Free</span><b className="mt-2 block text-2xl text-[#071A42]">{metric.freeUsers??0}</b></div><div className="rounded-xl bg-[#EEF3FF] p-4"><span className="text-sm text-[#747B89]">Premium</span><b className="mt-2 block text-2xl text-[#1557E8]">{metric.premiumUsers??0}</b></div></div><p className="mt-4 text-xs text-[#747B89]">The existing app has no subscription period or renewal-event model. Current assignments and verified payment invoices are shown.</p></Panel></div>
-            <div className="grid gap-5 xl:grid-cols-3"><Panel title="Recent registrations"><Rows rows={overview?.recentUsers||[]} empty="No user registrations yet." render={u=><><span className="font-semibold text-[#071A42]">{u.name}</span><span className="text-[#747B89]">{u.email}</span><span className="text-xs text-[#747B89]">{date(u.createdAt)} · {u.planId}</span></>}/></Panel><Panel title="Recent invoices"><Rows rows={overview?.recentInvoices||[]} empty="No invoices recorded." render={i=><><span className="font-semibold text-[#071A42]">{i.invoiceNumber||"Invoice request"}</span><span className="text-[#747B89]">{i.userId?.email||"—"}</span><span className="text-xs text-[#747B89]">{i.status||i.paymentStatus} · {date(i.createdAt)}</span></>}/></Panel><Panel title="Recent admin activity"><Rows rows={overview?.recentActivity||[]} empty="No admin actions recorded yet." render={a=><><span className="font-semibold text-[#071A42]">{a.summary}</span><span className="text-xs text-[#747B89]">{a.adminName} · {date(a.createdAt)}</span></>}/></Panel></div>
+            <div className="grid gap-5 lg:grid-cols-2">
+              <Panel
+                title="Recent registrations"
+                description="Latest user sign-ups"
+                action={
+                  <Button tone="light" onClick={() => setSection("User Management")}>
+                    View more
+                  </Button>
+                }
+              >
+                <Rows
+                  rows={(overview?.recentUsers || []).slice(0, 3)}
+                  empty="No user registrations yet."
+                  render={(u) => (
+                    <>
+                      <span className="font-semibold text-[#071A42]">{u.name}</span>
+                      <span className="text-[#747B89]">{u.email}</span>
+                      <span className="text-xs text-[#747B89]">
+                        {date(u.createdAt)} · {u.planId}
+                      </span>
+                    </>
+                  )}
+                />
+              </Panel>
+              <Panel
+                title="Recent invoices"
+                description="Latest billing activity"
+                action={
+                  <Button tone="light" onClick={() => setSection("Invoices & Payments")}>
+                    View more
+                  </Button>
+                }
+              >
+                <Rows
+                  rows={(overview?.recentInvoices || []).slice(0, 3)}
+                  empty="No invoices recorded."
+                  render={(i) => (
+                    <>
+                      <span className="font-semibold text-[#071A42]">
+                        {i.invoiceNumber || "Invoice request"}
+                      </span>
+                      <span className="text-[#747B89]">{i.userId?.email || "—"}</span>
+                      <span className="text-xs text-[#747B89]">
+                        {i.status || i.paymentStatus} · {date(i.createdAt)}
+                      </span>
+                    </>
+                  )}
+                />
+              </Panel>
+            </div>
           </>}
           {section==="User Management"&&<Panel title="Accounts" description="Profile and subscription metadata only. Document contents and extracted data are never included." action={<Button tone="light" onClick={()=>load("User Management")}><RefreshCw size={15}/>Apply filters</Button>}><div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5"><input className={inputClass} placeholder="Search name or email" value={userQuery} onChange={e=>setUserQuery(e.target.value)}/><select className={inputClass} value={userPlan} onChange={e=>setUserPlan(e.target.value)}><option value="">All plans</option><option value="free">Free</option><option value="premium">Premium</option></select><select className={inputClass} value={userStatus} onChange={e=>setUserStatus(e.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option></select><input aria-label="Registered from" title="Registered from" type="date" className={inputClass} value={userFrom} onChange={e=>setUserFrom(e.target.value)}/><input aria-label="Registered through" title="Registered through" type="date" className={inputClass} value={userTo} onChange={e=>setUserTo(e.target.value)}/></div><div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-[#F5F7FB] text-xs uppercase tracking-wide text-[#747B89]"><tr>{["User","Plan","Status","Joined","Folders","Saved papers","Actions"].map(x=><th key={x} className="px-3 py-3">{x}</th>)}</tr></thead><tbody className="divide-y divide-[#EDF0F5]">{users.map(u=><tr key={u.id}><td className="px-3 py-3"><b className="block text-[#071A42]">{u.name}</b><span className="text-xs text-[#747B89]">{u.email}</span></td><td className="px-3 py-3 capitalize">{u.planId}</td><td className="px-3 py-3"><span className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-xs font-semibold text-[#1557E8]">{u.status}</span></td><td className="px-3 py-3">{date(u.createdAt)}</td><td className="px-3 py-3">{u.folderCount}</td><td className="px-3 py-3">{u.documentCount}</td><td className="px-3 py-3"><div className="flex gap-2"><button className="text-sm font-semibold text-[#1557E8]" onClick={async()=>{try{setSelectedUser((await apiFetch(`/api/admin/users/${u.id}`)));}catch(err){setError(err.message);}}}>Details</button><button className="text-sm font-semibold text-red-700" onClick={async()=>{const status=u.status==="suspended"?"active":"suspended";if(!confirm(`${status==="suspended"?"Suspend":"Reactivate"} ${u.name}?`))return;try{await apiFetch(`/api/admin/users/${u.id}/status`,{method:"PATCH",body:JSON.stringify({status})});await load("User Management");flash(`User ${status}.`);}catch(err){setError(err.message);}}}>{u.status==="suspended"?"Reactivate":"Suspend"}</button></div></td></tr>)}</tbody></table>{!users.length&&<Empty text="No matching user accounts."/>}</div></Panel>}
           {section==="Invoices & Payments"&&<Panel title="Invoices" description="Draft, download and track invoices. Email delivery is not configured; invoices are never marked sent automatically." action={<div className="flex flex-wrap items-center gap-2"><label className="relative block w-full sm:w-56"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#747B89]"/><input className={inputClass+" pl-9"} placeholder="Filter invoices" aria-label="Filter invoices" value={invoiceQuery} onChange={e=>setInvoiceQuery(e.target.value)}/></label><Button onClick={()=>setInvoiceOpen(true)}><Plus size={16}/>Create invoice</Button></div>}><div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-[#F5F7FB] text-xs uppercase tracking-wide text-[#747B89]"><tr>{["Invoice","User","Service","Total","Dates","Status","Actions"].map(x=><th key={x} className="px-3 py-3">{x}</th>)}</tr></thead><tbody className="divide-y divide-[#EDF0F5]">{invoices.map(i=><tr key={i._id}><td className="px-3 py-3 font-semibold text-[#071A42]">{i.invoiceNumber||"—"}</td><td className="px-3 py-3">{i.userId?.email||"—"}</td><td className="px-3 py-3">{i.description||i.service||i.planId}</td><td className="px-3 py-3">{money(i.totalAmount??i.amount,i.currency||"INR")}</td><td className="px-3 py-3 text-xs">{date(i.invoiceDate||i.createdAt)}<br/>Due {date(i.dueDate)}</td><td className="px-3 py-3 capitalize">{i.status||i.paymentStatus}</td><td className="px-3 py-3"><div className="flex items-center gap-3"><button className="font-semibold text-[#1557E8]" onClick={()=>downloadPdf(i._id,i.invoiceNumber).catch(e=>setError(e.message))}><Download size={16}/></button>{i.status!=="paid"&&<button className="text-xs font-semibold text-[#1557E8]" onClick={()=>{setVerifyingInvoice(i);setPaymentReference("");}}>Verify payment</button>}</div></td></tr>)}</tbody></table>{!invoices.length&&<Empty text={invoiceQuery?"No invoices match this search.":"No invoices have been created."}/>}</div><p className="mt-4 rounded-xl bg-[#F5F7FB] p-3 text-xs leading-5 text-[#747B89]">Payment status changes require a verified reference. Invoice sending is not available because no email delivery integration is configured; use the PDF download and your approved email process.</p></Panel>}
@@ -222,7 +357,99 @@ export default function AdminPage(){
           {section==="Notifications"&&<div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"><Panel title="Create announcement" description="Announcements appear in users’ in-app notification feed. Email and push delivery are not configured."><form onSubmit={createAnnouncement} className="space-y-4"><Field label="Title"><input name="title" required maxLength="140" className={inputClass}/></Field><Field label="Message"><textarea name="message" required maxLength="4000" rows="4" className={textareaClass}/></Field><div className="grid gap-4 sm:grid-cols-2"><Field label="Type"><select name="type" className={inputClass}><option value="general">General announcement</option><option value="maintenance">Maintenance notice</option><option value="platform_update">Platform update</option><option value="subscription">Subscription update</option></select></Field><Field label="Recipients"><select name="audience" className={inputClass}><option value="all">All users</option><option value="free">Free plan</option><option value="premium">Premium plan</option></select></Field></div><Button type="submit"><Bell size={16}/>Publish in app</Button></form></Panel><Panel title="Announcement history" description="Stored announcements and the number of intended recipients."><Rows rows={announcements} empty="No announcements have been published." render={a=><><b className="text-[#071A42]">{a.title}</b><span className="text-sm text-[#596273]">{a.message}</span><span className="text-xs text-[#747B89]">{a.type} · {a.audience} · {a.sentCount} recipients · {date(a.publishedAt)}</span></>}/></Panel></div>}
           {section==="WhatsApp"&&<WhatsAppConnectionPanel onNotice={flash} onError={setError} onAuthError={()=>{clearToken();router.replace("/login");}}/>}
           {section==="Support & Contact"&&<Panel title="Contact submissions" description="Support email replies are unavailable because no email integration is configured." action={<div className="flex gap-2"><input className={inputClass+" !w-44"} placeholder="Search sender or subject" value={ticketQuery} onChange={e=>setTicketQuery(e.target.value)}/><select className={inputClass+" !w-36"} value={ticketFilter} onChange={e=>setTicketFilter(e.target.value)}><option value="">All statuses</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select></div>}><div className="space-y-3">{tickets.map(t=><article key={t._id} className="rounded-xl border border-[#E3E8F0] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-[#071A42]">{t.subject}</h3><p className="mt-1 text-xs text-[#747B89]">{t.name} · {t.email} · {date(t.createdAt)}</p></div><select className={inputClass+" !w-40"} value={t.status} onChange={e=>changeTicket(t,{status:e.target.value})}><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select></div><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-[#344054]">{t.message}</p><div className="mt-4 border-t border-[#EDF0F5] pt-3"><p className="mb-2 text-xs font-bold uppercase tracking-wide text-[#747B89]">Internal notes</p>{(t.internalNotes||[]).map(n=><p key={n._id} className="mb-2 text-sm text-[#596273]">{n.body}<span className="ml-2 text-xs text-[#98A1B1]">{n.adminName} · {date(n.createdAt)}</span></p>)}<form className="mt-2 flex gap-2" onSubmit={e=>{e.preventDefault();const input=e.currentTarget.elements.note;const value=input.value.trim();if(value){changeTicket(t,{note:value});input.value="";}}}><input name="note" className={inputClass} placeholder="Add an internal note…"/><Button type="submit" tone="light">Add note</Button></form></div></article>)}{!tickets.length&&<Empty text="No contact submissions match this filter."/>}</div></Panel>}
-          {section==="Admin Activity & Settings"&&<div className="grid gap-5 xl:grid-cols-2"><Panel title="Admin profile & preferences"><form className="space-y-4" onSubmit={async e=>{e.preventDefault();try{const d=await apiFetch("/api/admin/settings/profile",{method:"PATCH",body:JSON.stringify({name:e.currentTarget.elements.name.value,preferences:{email:e.currentTarget.elements.email.checked,inApp:e.currentTarget.elements.inApp.checked}})});setSettings(s=>({...s,...d}));flash("Profile settings saved.");}catch(err){setError(err.message);}}}><Field label="Name"><input name="name" className={inputClass} defaultValue={settings?.profile?.name||user?.name}/></Field><Field label="Email"><input className={inputClass} disabled value={settings?.profile?.email||user?.email||""}/></Field><label className="flex items-center gap-2 text-sm"><input type="checkbox" name="email" defaultChecked={settings?.preferences?.email!==false}/> Email admin notifications (preference only; delivery unavailable)</label><label className="flex items-center gap-2 text-sm"><input type="checkbox" name="inApp" defaultChecked={settings?.preferences?.inApp!==false}/> In-app admin notifications</label><Button type="submit"><Save size={16}/>Save profile</Button></form><form className="mt-8 space-y-4 border-t border-[#EDF0F5] pt-6" onSubmit={async e=>{e.preventDefault();try{await apiFetch("/api/admin/settings/password",{method:"POST",body:JSON.stringify(passwordForm)});clearToken();router.replace("/login");}catch(err){setError(err.message);}}}><h3 className="font-bold text-[#071A42]">Change password</h3><Field label="Current password"><input className={inputClass} type="password" required value={passwordForm.currentPassword} onChange={e=>setPasswordForm(v=>({...v,currentPassword:e.target.value}))}/></Field><Field label="New password (8 characters minimum)"><input className={inputClass} type="password" minLength="8" required value={passwordForm.newPassword} onChange={e=>setPasswordForm(v=>({...v,newPassword:e.target.value}))}/></Field><Button type="submit" tone="light">Update password</Button></form><div className="mt-7 rounded-xl bg-[#F5F7FB] p-4"><h3 className="font-semibold text-[#071A42]">Current permissions</h3><p className="mt-2 text-sm text-[#747B89]">{(settings?.permissions||[]).join(" · ")}</p><p className="mt-2 text-xs text-[#747B89]">This account currently has the administrator role. Fine-grained role assignment is not part of the existing account model.</p></div></Panel><Panel title="Administrative audit log" description="Recorded actions from authenticated administrators."><Rows rows={activity} empty="No administrative actions yet." render={a=><><b className="text-[#071A42]">{a.summary}</b><span className="text-xs text-[#747B89]">{a.adminName} · {a.adminEmail} · {date(a.createdAt)}</span><span className="text-xs text-[#1557E8]">{a.action} · {a.targetType||"platform"}</span></>}/></Panel></div>}
+          {section==="Activity Logs"&&(
+            <Panel
+              title="Admin Activity Logs"
+              description={`Recorded actions from authenticated administrators (${logTotal} total)`}
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-left text-sm">
+                  <thead className="bg-[#F5F7FB] text-xs uppercase tracking-wide text-[#747B89]">
+                    <tr>
+                      <th className="px-3 py-3">Summary</th>
+                      <th className="px-3 py-3">Administrator</th>
+                      <th className="px-3 py-3">Action</th>
+                      <th className="px-3 py-3">Target</th>
+                      <th className="px-3 py-3">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDF0F5]">
+                    {activity.map((a) => (
+                      <tr key={a._id}>
+                        <td className="px-3 py-3 font-medium text-[#071A42]">
+                          {a.summary}
+                        </td>
+                        <td className="px-3 py-3 text-[#596273]">
+                          <span className="block">{a.adminName || "Admin"}</span>
+                          <span className="text-xs text-[#747B89]">{a.adminEmail}</span>
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-xs font-semibold text-[#1557E8]">
+                            {a.action}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-xs text-[#747B89]">
+                          {a.targetType || "platform"}
+                        </td>
+                        <td className="px-3 py-3 text-xs text-[#747B89]">
+                          {a.createdAt ? new Date(a.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!activity.length && <Empty text="No administrative actions recorded yet." />}
+              </div>
+              {logTotalPages > 1 && (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#EDF0F5] pt-4">
+                  <span className="text-xs text-[#747B89]">
+                    Page {logPage} of {logTotalPages}
+                  </span>
+                  <Pagination
+                    count={logTotalPages}
+                    page={logPage}
+                    onChange={(_, page) => setLogPage(page)}
+                    color="primary"
+                    size="small"
+                    shape="rounded"
+                  />
+                </div>
+              )}
+            </Panel>
+          )}
+          {section==="Admin Activity & Settings"&&(
+            <div className="grid gap-5 xl:grid-cols-2">
+              <Panel title="Admin profile & preferences">
+                <form className="space-y-4" onSubmit={async e=>{e.preventDefault();try{const d=await apiFetch("/api/admin/settings/profile",{method:"PATCH",body:JSON.stringify({name:e.currentTarget.elements.name.value,preferences:{email:e.currentTarget.elements.email.checked,inApp:e.currentTarget.elements.inApp.checked}})});setSettings(s=>({...s,...d}));flash("Profile settings saved.");}catch(err){setError(err.message);}}}>
+                  <Field label="Name"><input name="name" className={inputClass} defaultValue={settings?.profile?.name||user?.name}/></Field>
+                  <Field label="Email"><input className={inputClass} disabled value={settings?.profile?.email||user?.email||""}/></Field>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="email" defaultChecked={settings?.preferences?.email!==false}/> Email admin notifications (preference only; delivery unavailable)</label>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="inApp" defaultChecked={settings?.preferences?.inApp!==false}/> In-app admin notifications</label>
+                  <Button type="submit"><Save size={16}/>Save profile</Button>
+                </form>
+              </Panel>
+              <Panel
+                title="Security & access"
+                action={
+                  <Button tone="light" onClick={() => setSection("Activity Logs")}>
+                    View Activity Logs
+                  </Button>
+                }
+              >
+                <form className="space-y-4" onSubmit={async e=>{e.preventDefault();try{await apiFetch("/api/admin/settings/password",{method:"POST",body:JSON.stringify(passwordForm)});clearToken();router.replace("/login");}catch(err){setError(err.message);}}}>
+                  <h3 className="font-bold text-[#071A42]">Change password</h3>
+                  <Field label="Current password"><input className={inputClass} type="password" required value={passwordForm.currentPassword} onChange={e=>setPasswordForm(v=>({...v,currentPassword:e.target.value}))}/></Field>
+                  <Field label="New password (8 characters minimum)"><input className={inputClass} type="password" minLength="8" required value={passwordForm.newPassword} onChange={e=>setPasswordForm(v=>({...v,newPassword:e.target.value}))}/></Field>
+                  <Button type="submit" tone="light">Update password</Button>
+                </form>
+                <div className="mt-6 rounded-xl bg-[#F5F7FB] p-4">
+                  <h3 className="font-semibold text-[#071A42]">Current permissions</h3>
+                  <p className="mt-2 text-sm text-[#747B89]">{(settings?.permissions||[]).join(" · ")}</p>
+                  <p className="mt-2 text-xs text-[#747B89]">This account currently has the administrator role. Fine-grained role assignment is not part of the existing account model.</p>
+                </div>
+              </Panel>
+            </div>
+          )}
         </div>
       </main>
     </div>
