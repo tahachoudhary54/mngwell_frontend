@@ -345,6 +345,38 @@ export function MngWellDashboard() {
     };
   }, [dashboardModalOpen, captureModalScrollState]);
 
+  const searchSuggestionsOpen = Boolean(searchFocused && searchQuery.trim());
+
+  useEffect(() => {
+    if (!searchSuggestionsOpen || dashboardModalOpen) return undefined;
+
+    const body = document.body;
+    const main = dashboardScrollRef.current;
+    const previous = {
+      scrollY: window.scrollY,
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+      mainOverflowY: main?.style.overflowY ?? "",
+    };
+
+    body.style.position = "fixed";
+    body.style.top = `-${previous.scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+    if (main) main.style.overflowY = "hidden";
+
+    return () => {
+      body.style.position = previous.position;
+      body.style.top = previous.top;
+      body.style.width = previous.width;
+      body.style.overflow = previous.overflow;
+      if (main) main.style.overflowY = previous.mainOverflowY;
+      window.scrollTo(0, previous.scrollY);
+    };
+  }, [searchSuggestionsOpen, dashboardModalOpen]);
+
   useEffect(() => {
     const token = getToken();
     if (!token) return;
@@ -520,6 +552,11 @@ export function MngWellDashboard() {
         title: doc.title,
         subtitle: `${doc.docType || "Paper"}${doc.extractedFields?.documentNumber ? ` · ${doc.extractedFields.documentNumber}` : ""}`,
         folderId: doc.folderId,
+        fileUrl: doc.fileUrl || null,
+        isPdf: Boolean(
+          doc.fileName?.toLowerCase().endsWith(".pdf") ||
+            doc.fileUrl?.toLowerCase().endsWith(".pdf")
+        ),
       }));
 
     const matchingFolders = folders
@@ -1798,14 +1835,29 @@ export function MngWellDashboard() {
                   className="h-10 w-full rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] pl-10 pr-4 text-sm text-[#071A42] placeholder:text-[#747B89] focus:border-[#1557E8] focus:bg-white focus:outline-none"
                 />
                 <AnimatePresence>
-                  {searchFocused && searchQuery.trim() && (
+                  {searchSuggestionsOpen && (
+                    <motion.div
+                      key="dashboard-search-backdrop"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.15 }}
+                      onMouseDown={() => {
+                        setSearchFocused(false);
+                        setSearchActiveIndex(-1);
+                      }}
+                      className="fixed inset-0 z-[1350] touch-none bg-[#071A42]/10"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {searchSuggestionsOpen && (
                     <motion.div
                       key="dashboard-search-suggestions"
                       initial={{ opacity: 0, y: -6, scale: 0.99 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -4, scale: 0.99 }}
                       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                      className="absolute left-0 right-0 top-[calc(100%+8px)] z-[1400] origin-top"
+                      className="fixed left-3 right-3 top-[70px] z-[1400] origin-top sm:absolute sm:left-0 sm:right-0 sm:top-[calc(100%+8px)]"
                     >
                       <Paper
                         id="dashboard-search-suggestions"
@@ -1895,9 +1947,10 @@ export function MngWellDashboard() {
                                       display: "flex",
                                       alignItems: "center",
                                       justifyContent: "center",
-                                      width: 36,
-                                      height: 36,
+                                      width: 40,
+                                      height: 40,
                                       flexShrink: 0,
+                                      overflow: "hidden",
                                       borderRadius: "8px",
                                       border: "1px solid",
                                       borderColor: isActive
@@ -1909,7 +1962,17 @@ export function MngWellDashboard() {
                                       color: isActive ? "#1557E8" : "#536078",
                                     }}
                                   >
-                                    <ResultIcon className="h-4 w-4" strokeWidth={1.5} />
+                                    {suggestion.kind === "document" &&
+                                    suggestion.fileUrl &&
+                                    !suggestion.isPdf ? (
+                                      <img
+                                        src={suggestion.fileUrl}
+                                        alt={suggestion.title}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      <ResultIcon className="h-4 w-4" strokeWidth={1.5} />
+                                    )}
                                   </Box>
                                   <ListItemText
                                     primary={suggestion.title}
@@ -2000,12 +2063,13 @@ export function MngWellDashboard() {
                             },
                           }}
                         >
-                          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
                             <Search
                               className="h-3.5 w-3.5 shrink-0 text-[#1557E8]"
                               strokeWidth={1.5}
                             />
                             <Typography
+                              noWrap
                               sx={{
                                 fontSize: "0.8125rem",
                                 fontWeight: 500,
@@ -2018,6 +2082,7 @@ export function MngWellDashboard() {
                           <Box
                             component="kbd"
                             sx={{
+                              display: { xs: "none", sm: "inline-flex" },
                               fontFamily: "inherit",
                               fontSize: "0.6875rem",
                               fontWeight: 500,

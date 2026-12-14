@@ -41,6 +41,7 @@ export default function SignupPage() {
   const prefersReduced = useReducedMotion();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -83,6 +84,27 @@ export default function SignupPage() {
       return;
     }
 
+    const trimmedPhone = phone.trim();
+    const phoneDigits = trimmedPhone.replace(/\D/g, "");
+    if (!trimmedPhone) {
+      setStatusMessage({
+        type: "error",
+        text: "Please enter your phone number.",
+      });
+      return;
+    }
+    if (
+      !/^[+\d\s().-]+$/.test(trimmedPhone) ||
+      phoneDigits.length < 7 ||
+      phoneDigits.length > 15
+    ) {
+      setStatusMessage({
+        type: "error",
+        text: "Please enter a valid phone number.",
+      });
+      return;
+    }
+
     if (password.length < 8) {
       setStatusMessage({
         type: "error",
@@ -114,6 +136,7 @@ export default function SignupPage() {
         body: JSON.stringify({
           name: name.trim(),
           email: trimmedEmail,
+          phone: trimmedPhone,
           password,
           acceptedTerms: true,
         }),
@@ -315,6 +338,26 @@ export default function SignupPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="Enter your email address"
+                className="h-11 w-full rounded-[10px] border border-[#E7EAF0] bg-white px-4 text-sm text-[#171C28] placeholder:text-[#747B89]/70 transition-colors focus:border-[#1557E8] focus:outline-none focus:ring-2 focus:ring-[#1557E8]/15 lg:h-[calc(54*var(--u))] lg:rounded-[calc(10*var(--u))] lg:px-[calc(18*var(--u))] lg:text-[calc(16.5*var(--u))]"
+              />
+            </motion.div>
+
+            {/* Phone Number */}
+            <motion.div {...anim(0.74, 10)}>
+              <label
+                htmlFor="signup-phone"
+                className="block text-sm font-medium text-[#171C28] mb-1 lg:mb-[calc(6*var(--u))] lg:text-[calc(16*var(--u))]"
+              >
+                Phone Number
+              </label>
+              <input
+                id="signup-phone"
+                type="tel"
+                required
+                autoComplete="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Enter your phone number"
                 className="h-11 w-full rounded-[10px] border border-[#E7EAF0] bg-white px-4 text-sm text-[#171C28] placeholder:text-[#747B89]/70 transition-colors focus:border-[#1557E8] focus:outline-none focus:ring-2 focus:ring-[#1557E8]/15 lg:h-[calc(54*var(--u))] lg:rounded-[calc(10*var(--u))] lg:px-[calc(18*var(--u))] lg:text-[calc(16.5*var(--u))]"
               />
             </motion.div>
