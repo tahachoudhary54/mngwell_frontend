@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowLeft, Check, Eye, EyeOff, Loader2 } from "lucide-react";
-import { apiFetch, setToken } from "@/lib/api";
+import { API_BASE, apiFetch, setToken } from "@/lib/api";
 
 const HERO_IMAGE_URL = "/auth-workspace-bg.jpg";
 
@@ -136,10 +136,11 @@ export default function SignupPage() {
   };
 
   const handleGoogleSignUp = () => {
-    setStatusMessage({
-      type: "info",
-      text: "Google Sign-Up requires backend OAuth configuration.",
-    });
+    window.location.assign(
+      `${API_BASE}/api/auth/google?returnTo=${encodeURIComponent(
+        window.location.origin
+      )}`
+    );
   };
 
   return (

@@ -1354,9 +1354,9 @@ export function MngWellOrbitHero() {
           }`}
         >
           {/* Smooth Mask Reveal Headline */}
-          <div className="overflow-hidden pb-2.5">
+          <div className="overflow-hidden pb-1.5 sm:pb-2.5">
             <h1
-              className={`text-3xl font-bold tracking-[-0.03em] text-[#071A42] sm:text-5xl lg:text-[3.35rem] lg:leading-[1.1] transition-transform duration-700 ease-out ${
+              className={`text-[1.45rem] leading-[1.15] font-bold tracking-[-0.03em] text-[#071A42] sm:text-5xl lg:text-[3.35rem] lg:leading-[1.1] transition-transform duration-700 ease-out ${
                 introReady ? "translate-y-0" : "translate-y-full"
               }`}
             >
@@ -1368,7 +1368,7 @@ export function MngWellOrbitHero() {
           </div>
 
           <p
-            className={`mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-[#747B89] sm:text-base transition-opacity duration-700 delay-150 ${
+            className={`mx-auto mt-1 max-w-[260px] text-xs leading-relaxed text-[#747B89] sm:mt-1.5 sm:max-w-md sm:text-base transition-opacity duration-700 delay-150 ${
               introReady ? "opacity-100" : "opacity-0"
             }`}
           >
@@ -1377,7 +1377,7 @@ export function MngWellOrbitHero() {
 
           {/* Primary & Secondary MUI CTAs */}
           <div
-            className={`mt-6 flex flex-wrap items-center justify-center gap-3 transition-opacity duration-700 delay-200 ${
+            className={`mt-4 flex flex-wrap items-center justify-center gap-2 sm:mt-6 sm:gap-3 transition-opacity duration-700 delay-200 ${
               introReady ? "opacity-100" : "opacity-0"
             }`}
           >
@@ -1389,9 +1389,9 @@ export function MngWellOrbitHero() {
                   ?.scrollIntoView({ behavior: "smooth", block: "start" });
               }}
               sx={{
-                height: 40,
-                px: 2.5,
-                fontSize: "0.875rem",
+                height: { xs: 34, sm: 40 },
+                px: { xs: 1.75, sm: 2.5 },
+                fontSize: { xs: "0.75rem", sm: "0.875rem" },
                 fontWeight: 600,
                 backgroundColor: "#1557E8",
                 "&:hover": { backgroundColor: "#0F3A96" },
@@ -1403,9 +1403,9 @@ export function MngWellOrbitHero() {
               variant="outlined"
               onClick={() => setFocusedId("wallet")}
               sx={{
-                height: 40,
-                px: 2.5,
-                fontSize: "0.875rem",
+                height: { xs: 34, sm: 40 },
+                px: { xs: 1.75, sm: 2.5 },
+                fontSize: { xs: "0.75rem", sm: "0.875rem" },
                 fontWeight: 500,
                 borderColor: "rgba(7, 26, 66, 0.14)",
                 color: "#071A42",

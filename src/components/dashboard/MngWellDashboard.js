@@ -74,6 +74,7 @@ import {
   DOC_TYPE_FIELDS,
   calculateAgeFromDob,
 } from "@/lib/documentOcr";
+import { AiOcrScanExperience } from "@/components/dashboard/AiOcrScanExperience";
 
 const NAV_ITEMS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
@@ -166,6 +167,8 @@ export function MngWellDashboard() {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileBodyScrollState = useRef(null);
+  const uploadBodyScrollState = useRef(null);
+  const dashboardScrollRef = useRef(null);
 
   const openMobileMenu = () => {
     const body = document.body;
@@ -221,6 +224,32 @@ export function MngWellDashboard() {
 
   // Upload & OCR Review state (unsaved until user clicks Save Paper)
   const [uploadOpen, setUploadOpen] = useState(false);
+  useEffect(() => {
+    if (!uploadOpen || !uploadBodyScrollState.current) return undefined;
+
+    const body = document.body;
+    const main = dashboardScrollRef.current;
+    const previous = uploadBodyScrollState.current;
+
+    // Freeze the document as well as the dashboard's desktop scroll region.
+    // Keeping the body fixed also prevents iOS Safari from scrolling the page
+    // behind the MUI dialog when the user swipes over its backdrop.
+    body.style.position = "fixed";
+    body.style.top = `-${previous.scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+    if (main) main.style.overflowY = "hidden";
+
+    return () => {
+      body.style.position = previous.position;
+      body.style.top = previous.top;
+      body.style.width = previous.width;
+      body.style.overflow = previous.overflow;
+      if (main) main.style.overflowY = previous.mainOverflowY;
+      window.scrollTo(0, previous.scrollY);
+      uploadBodyScrollState.current = null;
+    };
+  }, [uploadOpen]);
   const [uploadStep, setUploadStep] = useState("pick"); // "pick" | "scanning" | "review"
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadType, setUploadType] = useState("");
@@ -236,10 +265,14 @@ export function MngWellDashboard() {
   const [uploadFile, setUploadFile] = useState(null);
   const [uploadFieldStatus, setUploadFieldStatus] = useState({});
   const [uploadScanning, setUploadScanning] = useState(false);
+  const [uploadScanPhase, setUploadScanPhase] = useState("scanning");
+  const [uploadScanProgressText, setUploadScanProgressText] = useState("");
+  const [uploadOcrResult, setUploadOcrResult] = useState(null);
   const [uploadSaving, setUploadSaving] = useState(false);
   const [uploadError, setUploadError] = useState("");
 
   // New Folder state
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderScope, setNewFolderScope] = useState("personal");
   const [folderError, setFolderError] = useState("");
@@ -392,7 +425,6 @@ export function MngWellDashboard() {
   };
 
   const currentPlan = planCatalog[planId] || PLANS_CONFIG[planId];
-  const canAddFolder = currentPlan.folderCountLimit == null || folders.length < currentPlan.folderCountLimit;
   const activeDocs = useMemo(
     () => documents.filter((d) => d.status === "active"),
     [documents]
@@ -512,6 +544,7 @@ export function MngWellDashboard() {
         ]);
         setNewFolderName("");
         setBanner({ type: "success", text: `Folder "${trimmed}" created.` });
+        setNewFolderOpen(false);
       } catch (err) {
         setFolderError(err.message);
       }
@@ -526,6 +559,7 @@ export function MngWellDashboard() {
     setFolders((prev) => [...prev, created]);
     setNewFolderName("");
     setBanner({ type: "success", text: `Folder "${trimmed}" created.` });
+    setNewFolderOpen(false);
   };
 
   const handleDeleteFolder = async () => {
@@ -685,18 +719,39 @@ export function MngWellDashboard() {
     setUploadHiddenFields([]);
     setUploadFieldStatus({});
     setUploadScanning(false);
+    setUploadScanPhase("scanning");
+    setUploadScanProgressText("");
+    setUploadOcrResult(null);
     setUploadSaving(false);
     setUploadError("");
   };
 
   const handleOpenUpload = () => {
     resetUploadState();
+    const body = document.body;
+    uploadBodyScrollState.current = {
+      scrollY: window.scrollY,
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+      mainOverflowY: dashboardScrollRef.current?.style.overflowY ?? "",
+    };
     setUploadOpen(true);
   };
 
   const handleOpenUploadInFolder = (folderId) => {
     resetUploadState();
     setUploadFolderId(folderId);
+    const body = document.body;
+    uploadBodyScrollState.current = {
+      scrollY: window.scrollY,
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+      mainOverflowY: dashboardScrollRef.current?.style.overflowY ?? "",
+    };
     setUploadOpen(true);
   };
 
@@ -714,6 +769,9 @@ export function MngWellDashboard() {
     setUploadFile(file);
     setUploadStep("scanning");
     setUploadScanning(true);
+    setUploadScanPhase("scanning");
+    setUploadScanProgressText("Preparing document preview...");
+    setUploadOcrResult(null);
 
     try {
       const cleanName = file.name
@@ -724,6 +782,7 @@ export function MngWellDashboard() {
 
       if (file.type.startsWith("image/")) {
         try {
+          setUploadScanProgressText("Scanning document with AI OCR...");
           const visionBlob = await normalizeImageForVision(file);
           const formData = new FormData();
           formData.append("file", visionBlob, file.name.replace(/\.[^/.]+$/, ".jpg"));
@@ -733,11 +792,14 @@ export function MngWellDashboard() {
             body: formData,
           });
         } catch {
+          setUploadScanProgressText("Reading text locally...");
           result = await runDocumentOcr(file);
         }
       } else if (file.type === "application/pdf") {
+        setUploadScanProgressText("Extracting PDF content...");
         const { rawText, pageImageBlob } = await extractPdfContent(file);
         try {
+          setUploadScanProgressText("Scanning document with AI OCR...");
           if (rawText) {
             result = await apiFetch("/api/documents/ocr", {
               method: "POST",
@@ -754,6 +816,7 @@ export function MngWellDashboard() {
           }
         } catch {
           if (pageImageBlob) {
+            setUploadScanProgressText("Reading PDF page locally...");
             const imgFile = new File([pageImageBlob], `${cleanName}.jpg`, {
               type: "image/jpeg",
             });
@@ -763,12 +826,14 @@ export function MngWellDashboard() {
       }
 
       if (!result) {
+        setUploadScanProgressText("Reading document...");
         result = await runDocumentOcr(file);
       }
       if (!result.title) {
         result.title = cleanName;
       }
 
+      setUploadScanProgressText("Extracting details...");
       const fields = result.fields || {};
       const detectedType = result.docType || "";
       setUploadTitle(result.title || "");
@@ -790,10 +855,11 @@ export function MngWellDashboard() {
         documentNumber: fields.documentNumber ? "detected" : "missing",
         vehicleNumber: fields.vehicleNumber ? "detected" : "missing",
       });
-      setUploadStep("review");
+      setUploadOcrResult(result);
+      setUploadScanPhase("complete");
     } catch (err) {
       setUploadError(err.message || "Could not read this file. Add details manually.");
-      setUploadStep("review");
+      setUploadScanPhase("error");
     } finally {
       setUploadScanning(false);
     }
@@ -1591,7 +1657,7 @@ export function MngWellDashboard() {
         </Drawer>
 
         {/* Main Workspace */}
-        <div className="flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px]">
+        <div ref={dashboardScrollRef} className="flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px]">
           {/* Top Bar */}
           <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white px-4 py-3 sm:px-6 lg:rounded-tl-[28px] lg:px-8">
             <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1772,7 +1838,7 @@ export function MngWellDashboard() {
                   </div>
 
                   {/* 3 Clean Quick Action Cards */}
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:col-span-7">
+                  <div className="grid grid-cols-3 gap-2 sm:gap-4 lg:col-span-7">
                     {[
                       {
                         icon: UploadCloud,
@@ -1804,10 +1870,11 @@ export function MngWellDashboard() {
                             alignItems: "center",
                             justifyContent: "center",
                             textAlign: "center",
-                            py: 3,
-                            px: 2,
+                            aspectRatio: { xs: "1 / 1", sm: "auto" },
+                            py: { xs: 1, sm: 3 },
+                            px: { xs: 0.75, sm: 2 },
                             border: "1px solid #E7EAF0",
-                            borderRadius: 3,
+                            borderRadius: { xs: 2, sm: 3 },
                             backgroundColor: "#FFFFFF",
                             transition: "border-color 150ms ease, transform 150ms ease",
                             "&:hover": {
@@ -1816,10 +1883,10 @@ export function MngWellDashboard() {
                             },
                           }}
                         >
-                          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]">
-                            <Icon className="h-5 w-5" strokeWidth={1.75} />
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8] sm:h-11 sm:w-11">
+                            <Icon className="h-4 w-4 sm:h-5 sm:w-5" strokeWidth={1.75} />
                           </span>
-                          <p className="mt-3 text-sm font-semibold text-[#071A42]">
+                          <p className="mt-2 text-xs font-semibold leading-tight text-[#071A42] sm:mt-3 sm:text-sm">
                             {card.title}
                           </p>
                         </Paper>
@@ -2162,9 +2229,16 @@ export function MngWellDashboard() {
                       size="small"
                       disableElevation
                       disabled={selectedFolderId === "all" && currentPlan.folderCountLimit !== null && folders.length >= currentPlan.folderCountLimit}
-                      onClick={() => selectedFolderId === "all"
-                        ? document.getElementById("new-folder-name")?.focus()
-                        : handleOpenUploadInFolder(selectedFolderId)}
+                      onClick={() => {
+                        if (selectedFolderId === "all") {
+                          setNewFolderName("");
+                          setNewFolderScope("personal");
+                          setFolderError("");
+                          setNewFolderOpen(true);
+                        } else {
+                          handleOpenUploadInFolder(selectedFolderId);
+                        }
+                      }}
                       startIcon={<Plus className="h-4 w-4" />}
                       sx={{
                         backgroundColor: "#1557E8",
@@ -2199,18 +2273,6 @@ export function MngWellDashboard() {
                               </div>
                             </Paper>;
                           })}
-                          {canAddFolder ? (
-                            <Paper elevation={0} sx={{ width: "100%", maxWidth: 460, border: "1px dashed #B8C9EA", borderRadius: 3, p: 2.5, backgroundColor: "#F8FAFF" }}>
-                              <h3 className="font-bold text-[#071A42]">Add a folder</h3><p className="mt-1 text-xs text-[#747B89]">Choose a name that helps you find your documents.</p>
-                              <form onSubmit={handleCreateFolder} className="mt-4 flex flex-col" style={{ rowGap: 12 }}>
-                                <TextField id="new-folder-name" size="small" fullWidth label="Folder name" placeholder="e.g. Home & Property" value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} />
-                                {currentPlan.familyFoldersAllowed && <TextField select size="small" fullWidth label="Folder type" value={newFolderScope} onChange={(e) => setNewFolderScope(e.target.value)}><MenuItem value="personal">Personal folder</MenuItem><MenuItem value="family">Family group folder</MenuItem></TextField>}
-                                {folderError && <Alert severity="warning" sx={{ fontSize: "0.75rem" }}>{folderError}</Alert>}
-                                <Button type="submit" fullWidth variant="contained" disableElevation startIcon={<Plus className="h-4 w-4" />} sx={{ mt: 0, backgroundColor: "#1557E8", textTransform: "none", borderRadius: 2 }}>Create folder</Button>
-                              </form>
-                              {currentPlan.folderCountLimit !== null && <p className="mt-3 text-xs text-[#747B89]">Free plan includes {currentPlan.folderCountLimit} folders.</p>}
-                            </Paper>
-                          ) : <Paper elevation={0} sx={{ width: "100%", maxWidth: 460, border: "1px solid #E7EAF0", borderRadius: 3, p: 2.5, backgroundColor: "#F8F9FC" }}><h3 className="font-bold text-[#071A42]">Folder limit reached</h3><p className="mt-1 text-xs leading-relaxed text-[#747B89]">Remove a folder to make room, or upgrade your plan for more folders.</p></Paper>}
                         </div>
                         {folders.length === 0 && <Paper elevation={0} sx={{ border: "1px dashed #D6E0F5", borderRadius: 3, p: 4, textAlign: "center", backgroundColor: "#FFFFFF" }}><FolderOpen className="mx-auto h-9 w-9 text-[#1557E8]" /><p className="mt-3 font-semibold text-[#071A42]">No folders yet</p><p className="mt-1 text-sm text-[#747B89]">Create your first folder to start organizing documents.</p></Paper>}
                       </section>
@@ -3353,6 +3415,67 @@ export function MngWellDashboard() {
         </div>
       </div>
 
+      <Dialog
+        open={newFolderOpen}
+        onClose={() => setNewFolderOpen(false)}
+        fullWidth
+        maxWidth="xs"
+      >
+        <form onSubmit={handleCreateFolder}>
+          <DialogTitle sx={{ color: "#071A42", fontWeight: 700 }}>
+            Add a folder
+          </DialogTitle>
+          <DialogContent sx={{ display: "grid", gap: 1.5, pt: "8px !important" }}>
+            <p className="text-sm text-[#747B89]">
+              Choose a name that helps you find your documents.
+            </p>
+            <TextField
+              id="new-folder-name"
+              autoFocus
+              size="small"
+              fullWidth
+              label="Folder name"
+              placeholder="e.g. Home & Property"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+            />
+            {currentPlan.familyFoldersAllowed && (
+              <TextField
+                select
+                size="small"
+                fullWidth
+                label="Folder type"
+                value={newFolderScope}
+                onChange={(e) => setNewFolderScope(e.target.value)}
+              >
+                <MenuItem value="personal">Personal folder</MenuItem>
+                <MenuItem value="family">Family group folder</MenuItem>
+              </TextField>
+            )}
+            {folderError && <Alert severity="warning">{folderError}</Alert>}
+            {currentPlan.folderCountLimit !== null && (
+              <p className="text-xs text-[#747B89]">
+                Your {currentPlan.name} includes up to {currentPlan.folderCountLimit} folders.
+              </p>
+            )}
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setNewFolderOpen(false)} sx={cancelActionSx}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="contained"
+              disableElevation
+              startIcon={<Plus className="h-4 w-4" />}
+              sx={{ backgroundColor: "#1557E8", textTransform: "none", borderRadius: 2 }}
+            >
+              Create folder
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
       {/* ================================================================== */}
       {/* TWO-STEP UPLOAD & OCR REVIEW DIALOG (UNSAVED UNTIL SAVE PAPER)     */}
       {/* ================================================================== */}
@@ -3360,13 +3483,13 @@ export function MngWellDashboard() {
         open={uploadOpen}
         onClose={handleCloseUpload}
         fullWidth
-        maxWidth={uploadStep === "review" ? "md" : "sm"}
+        maxWidth={uploadStep === "pick" ? "sm" : "md"}
       >
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
           {uploadStep === "pick"
             ? "Upload Paper"
             : uploadStep === "scanning"
-            ? "Reading Document..."
+            ? "AI Document Scan"
             : "Review Detected Details"}
         </DialogTitle>
 
@@ -3445,15 +3568,29 @@ export function MngWellDashboard() {
         )}
 
         {uploadStep === "scanning" && (
-          <DialogContent sx={{ py: 5, textAlign: "center" }}>
-            <LinearProgress sx={{ borderRadius: 1 }} />
-            <p className="mt-4 text-sm font-semibold text-[#071A42]">
-              Scanning {uploadFile?.name}...
-            </p>
-            <p className="mt-1 text-xs text-[#747B89]">
-              Checking for document type and dates. Not saved yet.
-            </p>
-          </DialogContent>
+          <>
+            <DialogContent sx={{ pt: 1 }}>
+              <AiOcrScanExperience
+                file={uploadFile}
+                previewUrl={uploadPreviewUrl}
+                phase={uploadScanPhase}
+                progressText={uploadScanProgressText}
+                ocrResult={uploadOcrResult}
+                errorText={uploadError}
+                onRetry={() => handleFileSelected(uploadFile)}
+                onContinueToReview={() => setUploadStep("review")}
+              />
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button
+                onClick={handleCloseUpload}
+                variant="outlined"
+                sx={cancelActionSx}
+              >
+                Cancel
+              </Button>
+            </DialogActions>
+          </>
         )}
 
         {uploadStep === "review" && (
