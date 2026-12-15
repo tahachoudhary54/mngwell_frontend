@@ -126,8 +126,9 @@ export async function extractPdfContent(file) {
 
     const buffer = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-    const maxPages = Math.min(pdf.numPages || 1, 3);
+    const maxPages = Math.min(pdf.numPages || 1, 5);
     const textChunks = [];
+    const pages = [];
 
     for (let i = 1; i <= maxPages; i++) {
       const page = await pdf.getPage(i);
@@ -136,12 +137,15 @@ export async function extractPdfContent(file) {
         .map((item) => item.str || "")
         .join(" ")
         .trim();
-      if (pageText) textChunks.push(pageText);
+      if (pageText) {
+        textChunks.push(pageText);
+        pages.push({ pageNumber: i, text: pageText });
+      }
     }
 
     const rawText = textChunks.join("\n").trim();
     if (rawText.length >= 25) {
-      return { rawText, pageImageBlob: null };
+      return { rawText, pages, pageImageBlob: null };
     }
 
     // Scanned / image-only PDF -> render page 1 to canvas for Vision/Tesseract OCR
@@ -155,10 +159,14 @@ export async function extractPdfContent(file) {
     const pageImageBlob = await new Promise((res) =>
       canvas.toBlob(res, "image/jpeg", 0.9)
     );
-    return { rawText: "", pageImageBlob };
+    return { rawText: "", pages: [], pageImageBlob };
   } catch {
     const fallbackText = await file.slice(0, 500000).text().catch(() => "");
-    return { rawText: fallbackText, pageImageBlob: null };
+    return {
+      rawText: fallbackText,
+      pages: fallbackText ? [{ pageNumber: 1, text: fallbackText.slice(0, 12000) }] : [],
+      pageImageBlob: null,
+    };
   }
 }
 

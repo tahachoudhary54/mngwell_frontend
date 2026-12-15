@@ -4,7 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { apiFetch, clearToken, getToken } from "@/lib/api";
+import {
+  apiFetch,
+  clearAiSecuritySession,
+  clearToken,
+  getAiSecuritySession,
+  getFolderUnlockSessions,
+  getToken,
+  removeFolderUnlockSession,
+  setAiSecuritySession,
+  setFolderUnlockSession,
+} from "@/lib/api";
 import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
 import Chip from "@mui/material/Chip";
@@ -66,6 +76,10 @@ import {
   Calendar as CalendarIcon,
   Camera,
   Pencil,
+  Unlock,
+  FolderLock,
+  ShieldAlert,
+  Settings,
 } from "lucide-react";
 import {
   PLANS_CONFIG,
@@ -85,6 +99,8 @@ import {
 } from "@/lib/documentOcr";
 import { AiOcrScanExperience } from "@/components/dashboard/AiOcrScanExperience";
 import { DocumentRelationshipGraph } from "@/components/dashboard/DocumentRelationshipGraph";
+import { SecuritySettingsPanel } from "@/components/dashboard/SecuritySettingsPanel";
+import { MarkdownMessage } from "@/components/dashboard/MarkdownMessage";
 
 const PAGE_INFO = {
   dashboard: {
@@ -164,6 +180,16 @@ const PAGE_INFO = {
       "Premium unlocks family folders and WhatsApp reminders",
     ],
   },
+  settings: {
+    title: "Security & Privacy",
+    summary:
+      "Manage your separate MngWell Security Password, folder-level password locks, recovery options, and security access logs.",
+    tips: [
+      "Create a Security Password separate from your regular login password",
+      "Enable password protection on sensitive folders",
+      "Save your one-time Backup Recovery Key securely",
+    ],
+  },
 };
 
 const NAV_ITEMS = [
@@ -175,6 +201,7 @@ const NAV_ITEMS = [
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "renewal", label: "Renewal Help", icon: Compass },
   { id: "plans", label: "Plans & Invoices", icon: CreditCard },
+  { id: "settings", label: "Security & Privacy", icon: Settings },
 ];
 const cancelActionSx = {
   color: "#123B9B !important",
@@ -210,6 +237,13 @@ function getDaysLeftLabel(expiryDate) {
   if (diffDays < 0) return `Expired ${Math.abs(diffDays)}d ago`;
   if (diffDays === 0) return "Expires today";
   return `${diffDays}d left`;
+}
+
+function formatSessionCountdown(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds || 0)));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function detectCrossDocMismatches(documents) {
@@ -388,8 +422,34 @@ export function MngWellDashboard() {
   const [clearChatHistoryOpen, setClearChatHistoryOpen] = useState(false);
   const chatScrollRef = useRef(null);
 
-  // Privacy dialog & feedback banner
-  const [privacyOpen, setPrivacyOpen] = useState(false);
+  // Security Password & Folder Protection state
+  const [securityStatus, setSecurityStatus] = useState(null);
+  const [aiUnlockedUntil, setAiUnlockedUntil] = useState(() => {
+    const s = typeof window !== "undefined" ? getAiSecuritySession() : null;
+    return s?.expiresAt || null;
+  });
+  const [aiRemainingSeconds, setAiRemainingSeconds] = useState(() => {
+    const s = typeof window !== "undefined" ? getAiSecuritySession() : null;
+    if (!s?.expiresAt) return 0;
+    return Math.max(0, Math.ceil((Date.parse(s.expiresAt) - Date.now()) / 1000));
+  });
+  const [aiVerifyOpen, setAiVerifyOpen] = useState(false);
+  const [aiVerifyPassword, setAiVerifyPassword] = useState("");
+  const [aiVerifyError, setAiVerifyError] = useState("");
+  const [aiVerifyLoading, setAiVerifyLoading] = useState(false);
+  const [pendingAiQuestion, setPendingAiQuestion] = useState("");
+
+  const [unlockFolderTarget, setUnlockFolderTarget] = useState(null);
+  const [unlockFolderPassword, setUnlockFolderPassword] = useState("");
+  const [unlockFolderError, setUnlockFolderError] = useState("");
+  const [unlockFolderLoading, setUnlockFolderLoading] = useState(false);
+
+  const [unprotectFolderTarget, setUnprotectFolderTarget] = useState(null);
+  const [unprotectPassword, setUnprotectPassword] = useState("");
+  const [unprotectError, setUnprotectError] = useState("");
+  const [unprotectLoading, setUnprotectLoading] = useState(false);
+
+  // Feedback banner & notifications
   const [banner, setBanner] = useState(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [planNotice, setPlanNotice] = useState(null);
@@ -402,8 +462,22 @@ export function MngWellDashboard() {
   const dashboardModalOpen = Boolean(
     uploadOpen || newFolderOpen || chatHistoryOpen || clearChatHistoryOpen ||
     detailDoc || documentDeleteTarget || renameFolderTarget || deleteFolderTarget ||
-    renewDoc || privacyOpen
+    renewDoc || aiVerifyOpen || unlockFolderTarget || unprotectFolderTarget
   );
+
+  useEffect(() => {
+    if (!aiUnlockedUntil) return undefined;
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((Date.parse(aiUnlockedUntil) - Date.now()) / 1000));
+      setAiRemainingSeconds(rem);
+      if (rem <= 0) {
+        clearAiSecuritySession();
+        setAiUnlockedUntil(null);
+      }
+    };
+    const interval = window.setInterval(tick, 1000);
+    return () => window.clearInterval(interval);
+  }, [aiUnlockedUntil]);
 
   useEffect(() => {
     if (!dashboardModalOpen) return undefined;
@@ -481,21 +555,37 @@ export function MngWellDashboard() {
         setAuthUser(me.user);
         setPlanId(me.user.planId || "free");
 
-        const [foldersRes, docsRes, invRes, plansRes, guidesRes, announcementsRes] = await Promise.all([
+        const [foldersRes, docsRes, invRes, plansRes, guidesRes, announcementsRes, secRes] = await Promise.all([
           apiFetch("/api/folders"),
           apiFetch("/api/documents"),
           apiFetch("/api/plans/invoices"),
           apiFetch("/api/plans"),
           apiFetch("/api/plans/renewal-guides"),
           apiFetch("/api/notifications"),
+          apiFetch("/api/security/status").catch(() => null),
         ]);
         if (cancelled) return;
 
+        if (secRes) {
+          setSecurityStatus(secRes);
+          if (secRes.aiSession?.active && secRes.aiSession?.expiresAt) {
+            setAiUnlockedUntil(secRes.aiSession.expiresAt);
+            setAiRemainingSeconds(Number(secRes.aiSession.remainingSeconds || 0));
+          } else {
+            clearAiSecuritySession();
+            setAiUnlockedUntil(null);
+            setAiRemainingSeconds(0);
+          }
+        }
         setFolders(
           (foldersRes.folders || []).map((f) => ({
             id: f.id || String(f._id),
             name: f.name,
             scope: f.scope,
+            isProtected: Boolean(f.isProtected),
+            protectedAt: f.protectedAt || null,
+            unlocked: Boolean(f.unlocked),
+            fileCount: f.fileCount ?? 0,
           }))
         );
         setDocuments(
@@ -559,6 +649,9 @@ export function MngWellDashboard() {
   const handleSignOut = () => {
     clearToken();
     setAuthUser(null);
+    setSecurityStatus(null);
+    setAiUnlockedUntil(null);
+    setAiRemainingSeconds(0);
     setAdminInvoices([]);
     setFolders([]);
     setDocuments([]);
@@ -666,10 +759,22 @@ export function MngWellDashboard() {
     setSearchQuery("");
     setActiveTab("documents");
     if (suggestion.kind === "folder") {
-      setSelectedFolderId(suggestion.id);
+      const targetFolder = folders.find((f) => f.id === suggestion.id);
+      if (targetFolder) {
+        handleOpenFolder(targetFolder);
+      } else {
+        setSelectedFolderId(suggestion.id);
+      }
       return;
     }
 
+    const docFolder = folders.find((f) => f.id === suggestion.folderId);
+    if (docFolder?.isProtected && !getFolderUnlockSessions()[docFolder.id]) {
+      setUnlockFolderTarget(docFolder);
+      setUnlockFolderPassword("");
+      setUnlockFolderError("");
+      return;
+    }
     setSelectedFolderId(suggestion.folderId || "all");
     setHighlightedDocId(suggestion.id);
     window.setTimeout(() => {
@@ -738,7 +843,173 @@ export function MngWellDashboard() {
     };
   }, [activeDocs]);
 
-  const jumpToDocument = (docId) => {
+  const refreshFoldersAndDocs = useCallback(async () => {
+    if (!authUser) return;
+    const [foldersRes, docsRes, secRes] = await Promise.all([
+      apiFetch("/api/folders"),
+      apiFetch("/api/documents"),
+      apiFetch("/api/security/status").catch(() => null),
+    ]);
+    if (secRes) setSecurityStatus(secRes);
+    setFolders(
+      (foldersRes.folders || []).map((f) => ({
+        id: f.id || String(f._id),
+        name: f.name,
+        scope: f.scope,
+        isProtected: Boolean(f.isProtected),
+        protectedAt: f.protectedAt || null,
+        unlocked: Boolean(f.unlocked),
+        fileCount: f.fileCount ?? 0,
+      }))
+    );
+    setDocuments(
+      (docsRes.documents || []).map((d) => ({
+        ...d,
+        id: d.id || String(d._id),
+        folderId: String(d.folderId),
+        extractedConfidence: d.confirmed ? "Confirmed" : "Needs your check",
+        uploadedAt: (d.createdAt || d.uploadedAt || "").slice(0, 10),
+      }))
+    );
+  }, [authUser]);
+
+  const handleOpenFolder = (folder) => {
+    if (!folder) return;
+    const folderSessions = getFolderUnlockSessions();
+    if (folder.isProtected && !folderSessions[folder.id]) {
+      setUnlockFolderTarget(folder);
+      setUnlockFolderPassword("");
+      setUnlockFolderError("");
+      return;
+    }
+    setSelectedFolderId(folder.id);
+  };
+
+  const handleUnlockFolderSubmit = async (e) => {
+    e.preventDefault();
+    if (!unlockFolderTarget || unlockFolderLoading) return;
+    setUnlockFolderError("");
+    setUnlockFolderLoading(true);
+    try {
+      const targetId = unlockFolderTarget.id;
+      const res = await apiFetch(`/api/folders/${targetId}/unlock`, {
+        method: "POST",
+        body: JSON.stringify({ password: unlockFolderPassword }),
+      });
+      if (res.folderToken) {
+        setFolderUnlockSession(targetId, res.folderToken, res.expiresAt);
+      }
+      await refreshFoldersAndDocs();
+      setUnlockFolderTarget(null);
+      setUnlockFolderPassword("");
+      setActiveTab("documents");
+      setSelectedFolderId(targetId);
+      setBanner({
+        type: "success",
+        text: `Folder "${unlockFolderTarget.name}" unlocked for 10 minutes.`,
+      });
+    } catch (err) {
+      setUnlockFolderError(err.message || "Incorrect security password.");
+    } finally {
+      setUnlockFolderLoading(false);
+    }
+  };
+
+  const handleLockProtectedFolder = (folderId) => {
+    removeFolderUnlockSession(folderId);
+    setDocuments((prev) => prev.filter((doc) => doc.folderId !== folderId));
+    setFolders((prev) =>
+      prev.map((f) => (f.id === folderId ? { ...f, unlocked: false } : f))
+    );
+    if (selectedFolderId === folderId) setSelectedFolderId("all");
+    setBanner({
+      type: "info",
+      text: "Folder locked. Its documents are hidden until unlocked again.",
+    });
+  };
+
+  const handleToggleFolderProtection = async (folder, enable) => {
+    if (!authUser) {
+      setBanner({
+        type: "info",
+        text: "Sign in to enable password protection on folders.",
+      });
+      return;
+    }
+    if (!securityStatus?.hasSecurityPassword) {
+      setBanner({
+        type: "warning",
+        text: "Create a MngWell Security Password in Security & Privacy Settings before protecting folders.",
+      });
+      setActiveTab("settings");
+      return;
+    }
+    if (!enable) {
+      setUnprotectFolderTarget(folder);
+      setUnprotectPassword("");
+      setUnprotectError("");
+      return;
+    }
+    try {
+      await apiFetch(`/api/folders/${folder.id}/protection`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: true }),
+      });
+      removeFolderUnlockSession(folder.id);
+      if (selectedFolderId === folder.id) setSelectedFolderId("all");
+      await refreshFoldersAndDocs();
+      setBanner({
+        type: "success",
+        text: `Folder "${folder.name}" is now password-protected and locked.`,
+      });
+    } catch (err) {
+      setBanner({ type: "error", text: err.message });
+    }
+  };
+
+  const handleConfirmDisableProtection = async (e) => {
+    e.preventDefault();
+    if (!unprotectFolderTarget || unprotectLoading) return;
+    setUnprotectError("");
+    setUnprotectLoading(true);
+    try {
+      await apiFetch(`/api/folders/${unprotectFolderTarget.id}/protection`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: false, password: unprotectPassword }),
+      });
+      removeFolderUnlockSession(unprotectFolderTarget.id);
+      await refreshFoldersAndDocs();
+      setBanner({
+        type: "success",
+        text: `Password protection disabled for "${unprotectFolderTarget.name}".`,
+      });
+      setUnprotectFolderTarget(null);
+      setUnprotectPassword("");
+    } catch (err) {
+      setUnprotectError(err.message || "Incorrect security password.");
+    } finally {
+      setUnprotectLoading(false);
+    }
+  };
+
+  const jumpToDocument = (docId, folderId = null) => {
+    const existingDoc = documents.find((d) => String(d.id) === String(docId));
+    const resolvedFolderId = folderId || existingDoc?.folderId;
+    const docFolder = resolvedFolderId
+      ? folders.find((f) => f.id === String(resolvedFolderId))
+      : null;
+    if (docFolder?.isProtected && !getFolderUnlockSessions()[docFolder.id]) {
+      setActiveTab("documents");
+      setUnlockFolderTarget(docFolder);
+      setUnlockFolderPassword("");
+      setUnlockFolderError("");
+      setBanner({
+        type: "info",
+        text: `Unlock "${docFolder.name}" to view this document.`,
+      });
+      return;
+    }
+    if (resolvedFolderId) setSelectedFolderId(String(resolvedFolderId));
     setHighlightedDocId(docId);
     setActiveTab("documents");
   };
@@ -1022,7 +1293,7 @@ export function MngWellDashboard() {
         }
       } else if (file.type === "application/pdf") {
         setUploadScanProgressText("Extracting PDF content...");
-        const { rawText, pageImageBlob } = await extractPdfContent(file);
+        const { rawText, pages: pdfPages, pageImageBlob } = await extractPdfContent(file);
         try {
           setUploadScanProgressText("Scanning document with AI OCR...");
           if (rawText) {
@@ -1030,6 +1301,8 @@ export function MngWellDashboard() {
               method: "POST",
               body: JSON.stringify({ rawText, fileName: file.name }),
             });
+            if (!result.rawText) result.rawText = rawText;
+            result.pages = pdfPages || [];
           } else if (pageImageBlob) {
             const formData = new FormData();
             formData.append("file", pageImageBlob, "page-1.jpg");
@@ -1047,6 +1320,9 @@ export function MngWellDashboard() {
             });
             result = await runDocumentOcr(imgFile);
           }
+        }
+        if (result && !result.pages && pdfPages?.length) {
+          result.pages = pdfPages;
         }
       }
 
@@ -1169,6 +1445,12 @@ export function MngWellDashboard() {
         if (uploadExtractedFields.dateOfBirth && !uploadHiddenFields.includes("dateOfBirth")) formData.append("dateOfBirth", uploadExtractedFields.dateOfBirth);
         if (uploadExtractedFields.age != null && !uploadHiddenFields.includes("age")) formData.append("age", String(uploadExtractedFields.age));
         formData.append("customFields", JSON.stringify(uploadCustomFields.filter((field) => field.name.trim()).map(({ name, value }) => ({ name, value }))));
+        if (uploadOcrResult?.rawText) {
+          formData.append("ocrText", String(uploadOcrResult.rawText).slice(0, 50000));
+        }
+        if (Array.isArray(uploadOcrResult?.pages) && uploadOcrResult.pages.length > 0) {
+          formData.append("pages", JSON.stringify(uploadOcrResult.pages));
+        }
         if (uploadFile) {
           formData.append("file", uploadFile);
         }
@@ -1481,14 +1763,28 @@ export function MngWellDashboard() {
     });
   };
 
-  const handleAskAssistant = (e) => {
-    e.preventDefault();
-    const q = question.trim();
-    if (!q) return;
+  const executeAskAssistant = async (q) => {
     setAiLoading(true);
-    setQuestion("");
+    try {
+      if (authUser) {
+        const res = await apiFetch("/api/assistant/ask", {
+          method: "POST",
+          body: JSON.stringify({ question: q }),
+        });
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `chat-${Date.now()}`,
+            q,
+            answer: res.answer,
+            sources: res.sources || [],
+            requiresDocumentAccess: Boolean(res.requiresDocumentAccess),
+          },
+        ]);
+        return;
+      }
 
-    window.setTimeout(() => {
+      // Guest / preview workspace fallback
       const lower = q.toLowerCase();
       if (activeDocs.length === 0) {
         setChatHistory((prev) => [
@@ -1497,11 +1793,10 @@ export function MngWellDashboard() {
             id: `chat-${Date.now()}`,
             q,
             answer:
-              "You do not have any saved documents yet. Upload a document first so I can read its details and link you to the source file.",
+              "You do not have any saved documents yet. Sign in and upload a document so MngWell AI can analyze your records securely.",
             sources: [],
           },
         ]);
-        setAiLoading(false);
         return;
       }
 
@@ -1514,36 +1809,119 @@ export function MngWellDashboard() {
             .split(" ")
             .some((word) => word.length > 3 && lower.includes(word))
       );
-
-      const sources = matches.length > 0 ? matches : activeDocs.slice(0, 2);
-      const summaryLines = sources.map((doc) => {
+      const sources = (matches.length > 0 ? matches : activeDocs.slice(0, 2)).map((doc) => ({
+        id: doc.id,
+        title: doc.title,
+        folderId: doc.folderId,
+        page: "Page 1",
+        section: "Extracted Fields",
+      }));
+      const summaryLines = (matches.length > 0 ? matches : activeDocs.slice(0, 2)).map((doc) => {
         const exp = doc.expiryDate
           ? `${doc.expiryDate} (${getDaysLeftLabel(doc.expiryDate)})`
           : "No expiry date saved";
-        const checkNote = doc.confirmed
-          ? "Confirmed by you"
-          : "Needs your confirmation";
-        return `${doc.title}: ${exp} — ${checkNote}.`;
+        return `${doc.title}: ${exp}`;
       });
-
       setChatHistory((prev) => [
         ...prev,
         {
           id: `chat-${Date.now()}`,
           q,
-          answer:
-            matches.length > 0
-              ? `Here is what I found in your saved records:\n${summaryLines.join(
-                  " "
-                )}`
-              : `I checked your folders and found these recent records:\n${summaryLines.join(
-                  " "
-                )}`,
+          answer: `Preview mode summary:\n${summaryLines.join(" · ")}\n\nSign in for full AI Document Intelligence and Security Password protection.`,
           sources,
         },
       ]);
+    } catch (err) {
+      if (err.code === "SECURITY_VERIFICATION_REQUIRED") {
+        clearAiSecuritySession();
+        setAiUnlockedUntil(null);
+        setAiRemainingSeconds(0);
+        setPendingAiQuestion(q);
+        setAiVerifyPassword("");
+        setAiVerifyError("");
+        setAiVerifyOpen(true);
+        return;
+      }
+      if (err.code === "SECURITY_PASSWORD_NOT_SET") {
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            id: `chat-${Date.now()}`,
+            q,
+            answer:
+              "To protect your personal document details, you must create a MngWell Security Password before the AI can answer questions about your uploaded documents.",
+            sources: [],
+            setupSecurityAction: true,
+          },
+        ]);
+        return;
+      }
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `chat-${Date.now()}`,
+          q,
+          answer: err.message || "Could not process your question right now.",
+          sources: [],
+        },
+      ]);
+    } finally {
       setAiLoading(false);
-    }, 450);
+    }
+  };
+
+  const handleAskAssistant = async (e) => {
+    e.preventDefault();
+    const q = question.trim();
+    if (!q || aiLoading) return;
+    setQuestion("");
+    await executeAskAssistant(q);
+  };
+
+  const handleVerifyAiPasswordSubmit = async (e) => {
+    e.preventDefault();
+    if (aiVerifyLoading) return;
+    setAiVerifyError("");
+    setAiVerifyLoading(true);
+    try {
+      const res = await apiFetch("/api/security/verify", {
+        method: "POST",
+        body: JSON.stringify({ password: aiVerifyPassword }),
+      });
+      setAiSecuritySession(res.aiToken, res.expiresAt, res.durationSeconds);
+      setAiUnlockedUntil(res.expiresAt);
+      setAiRemainingSeconds(Number(res.ttlSeconds || res.durationSeconds || 300));
+      setAiVerifyPassword("");
+      setAiVerifyOpen(false);
+      const pending = pendingAiQuestion;
+      setPendingAiQuestion("");
+      apiFetch("/api/security/status").then(setSecurityStatus).catch(() => {});
+      if (pending) {
+        await executeAskAssistant(pending);
+      }
+    } catch (err) {
+      setAiVerifyError(err.message || "Security password verification failed.");
+    } finally {
+      setAiVerifyLoading(false);
+    }
+  };
+
+  const handleEndAiSession = async () => {
+    clearAiSecuritySession();
+    setAiUnlockedUntil(null);
+    setAiRemainingSeconds(0);
+    if (authUser) {
+      try {
+        const res = await apiFetch("/api/security/end-session", { method: "POST" });
+        if (res?.status) setSecurityStatus(res.status);
+      } catch {
+        // local token already cleared
+      }
+    }
+    setBanner({
+      type: "info",
+      text: "AI verification session ended. The next document question will require your security password.",
+    });
   };
 
   const handleStartNewChat = () => {
@@ -1714,17 +2092,6 @@ export function MngWellDashboard() {
     });
   };
 
-  const handleDeleteAllRecords = () => {
-    setFolders([]);
-    setDocuments([]);
-    setChatHistory([]);
-    setPrivacyOpen(false);
-    setBanner({
-      type: "info",
-      text: "All session records have been cleared.",
-    });
-  };
-
   const SidebarContent = (
     <div className="flex h-full flex-col justify-between bg-[#061331] py-5 pl-5 pr-0 text-white">
       <div>
@@ -1826,11 +2193,14 @@ export function MngWellDashboard() {
       <div className="space-y-2 border-t border-white/10 pr-5 pt-4">
         <button
           type="button"
-          onClick={() => setPrivacyOpen(true)}
+          onClick={() => {
+            setActiveTab("settings");
+            setMobileMenuOpen(false);
+          }}
           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
         >
           <Lock className="h-4 w-4 text-[#8AB4FF]" />
-          Privacy &amp; Data Controls
+          Security &amp; Privacy Settings
         </button>
         {authUser ? (
           <div className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
@@ -2940,12 +3310,52 @@ export function MngWellDashboard() {
                         </div>
                         <div className="flex flex-wrap items-start gap-4">
                           {folders.map((folder) => {
-                            return <Paper key={folder.id} elevation={0} sx={{ width: "100%", maxWidth: 460, border: "1px solid #E7EAF0", borderRadius: 3, p: 1.5, backgroundColor: "#FFFFFF" }}>
+                            const isProtected = Boolean(folder.isProtected);
+                            const isUnlocked = !isProtected || Boolean(getFolderUnlockSessions()[folder.id]);
+                            return <Paper key={folder.id} elevation={0} sx={{ width: "100%", maxWidth: 460, border: isProtected ? "1px solid #C7D7FE" : "1px solid #E7EAF0", borderRadius: 3, p: 1.5, backgroundColor: "#FFFFFF" }}>
                               <div className="flex items-center justify-between gap-1">
-                                <button type="button" onClick={() => setSelectedFolderId(folder.id)} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-[#F8F9FC]">
-                                  <span className="rounded-xl bg-[#EEF3FF] p-3 text-[#1557E8]"><FolderOpen className="h-7 w-7" /></span>
-                                  <span className="min-w-0"><span className="block truncate font-bold text-[#071A42]">{folder.name}</span><span className="mt-1 block text-xs text-[#747B89]">{folder.scope === "family" ? "Family folder" : "Personal folder"}</span></span>
+                                <button type="button" onClick={() => handleOpenFolder(folder)} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-[#F8F9FC]">
+                                  <span className={`rounded-xl p-3 ${isProtected ? (isUnlocked ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700") : "bg-[#EEF3FF] text-[#1557E8]"}`}>
+                                    {isProtected ? (isUnlocked ? <Unlock className="h-7 w-7" /> : <FolderLock className="h-7 w-7" />) : <FolderOpen className="h-7 w-7" />}
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="flex flex-wrap items-center gap-1.5">
+                                      <span className="truncate font-bold text-[#071A42]">{folder.name}</span>
+                                      {isProtected && (
+                                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${isUnlocked ? "bg-emerald-50 text-emerald-700" : "bg-amber-100 text-amber-800"}`}>
+                                          {isUnlocked ? <Unlock className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}
+                                          {isUnlocked ? "Unlocked" : "Protected"}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="mt-1 block text-xs text-[#747B89]">
+                                      {folder.scope === "family" ? "Family folder" : "Personal folder"}
+                                      {isProtected && !isUnlocked ? " · Password required" : ""}
+                                    </span>
+                                  </span>
                                 </button>
+                                <Tooltip title={isProtected ? "Disable folder password protection" : "Enable folder password protection"} arrow>
+                                  <IconButton
+                                    aria-label={isProtected ? `Disable protection on ${folder.name}` : `Protect ${folder.name}`}
+                                    onClick={() => handleToggleFolderProtection(folder, !isProtected)}
+                                    size="small"
+                                    sx={{ color: isProtected ? "#1557E8" : "#64748B" }}
+                                  >
+                                    {isProtected ? <ShieldCheck className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                                  </IconButton>
+                                </Tooltip>
+                                {isProtected && isUnlocked && (
+                                  <Tooltip title="Lock folder now" arrow>
+                                    <IconButton
+                                      aria-label={`Lock ${folder.name}`}
+                                      onClick={() => handleLockProtectedFolder(folder.id)}
+                                      size="small"
+                                      sx={{ color: "#B45309" }}
+                                    >
+                                      <Lock className="h-4 w-4" />
+                                    </IconButton>
+                                  </Tooltip>
+                                )}
                                 <IconButton aria-label={`Rename ${folder.name}`} title="Rename folder" onClick={() => openRenameFolder(folder)} size="small"><Pencil className="h-4 w-4" /></IconButton>
                                 <IconButton aria-label={`Remove ${folder.name}`} onClick={() => setDeleteFolderTarget(folder)} size="small"><Trash2 className="h-4 w-4" /></IconButton>
                               </div>
@@ -2975,8 +3385,8 @@ export function MngWellDashboard() {
                   ) : (
                     <>
                       {(() => { const folder = folders.find((item) => item.id === selectedFolderId); const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7EAF0] bg-white p-4 sm:p-5">
-                        <div className="flex min-w-0 items-center gap-3"><Button variant="outlined" onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none", fontWeight: 600, borderRadius: 2, px: 1.75, py: 0.65, backgroundColor: "#EEF3FF", borderColor: "#D6E0F5", color: "#1557E8", "&:hover": { backgroundColor: "#1557E8", borderColor: "#1557E8", color: "#FFFFFF" } }}>Folders</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name || "Folder"}</h2><p className="text-xs text-[#747B89]">{folderDocs.length} documents stored</p></div></div>
-                        <div className="flex flex-wrap items-center gap-2"><Button variant="outlined" onClick={() => openRenameFolder(folder)} startIcon={<Pencil className="h-4 w-4" />} sx={{ textTransform: "none" }}>Rename</Button><Button variant="outlined" onClick={() => setDeleteFolderTarget(folder)} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>Remove folder</Button><Button variant="contained" onClick={() => handleOpenUploadInFolder(selectedFolderId)} startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>Add document</Button></div>
+                        <div className="flex min-w-0 items-center gap-3"><Button variant="outlined" onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none", fontWeight: 600, borderRadius: 2, px: 1.75, py: 0.65, backgroundColor: "#EEF3FF", borderColor: "#D6E0F5", color: "#1557E8", "&:hover": { backgroundColor: "#1557E8", borderColor: "#1557E8", color: "#FFFFFF" } }}>Folders</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name || "Folder"}</h2>{folder?.isProtected && <Chip size="small" icon={<Lock className="h-3 w-3" />} label="Protected" sx={{ height: 22, fontSize: "0.7rem", fontWeight: 600, backgroundColor: "#ECFDF3", color: "#027A48" }} />}</div><p className="text-xs text-[#747B89]">{folderDocs.length} documents stored</p></div></div>
+                        <div className="flex flex-wrap items-center gap-2">{folder?.isProtected ? <Button variant="outlined" color="warning" onClick={() => handleLockProtectedFolder(folder.id)} startIcon={<Lock className="h-4 w-4" />} sx={{ textTransform: "none" }}>Lock folder</Button> : folder && <Button variant="outlined" onClick={() => handleToggleFolderProtection(folder, true)} startIcon={<Lock className="h-4 w-4" />} sx={{ textTransform: "none" }}>Protect folder</Button>}<Button variant="outlined" onClick={() => openRenameFolder(folder)} startIcon={<Pencil className="h-4 w-4" />} sx={{ textTransform: "none" }}>Rename</Button><Button variant="outlined" onClick={() => setDeleteFolderTarget(folder)} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>Remove folder</Button><Button variant="contained" onClick={() => handleOpenUploadInFolder(selectedFolderId)} startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>Add document</Button></div>
                       </div>; })()}
                       {(() => { const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); const active = folderDocs.filter((doc) => doc.status !== "archived"); const values = [{ label: "Files", value: folderDocs.length, icon: FileText }, { label: "Expired", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: folderDocs.filter((doc) => doc.status === "archived").length, icon: RefreshCw }]; return <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2, backgroundColor: "#FFFFFF" }}><div className="grid grid-cols-2 divide-x divide-y divide-[#E7EAF0] sm:grid-cols-4 sm:divide-y-0">{values.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 px-3 py-2"><div><p className="text-xs text-[#747B89]">{item.label}</p><p className="mt-0.5 text-xl font-bold text-[#071A42]">{item.value}</p></div><item.icon className="h-5 w-5 text-[#1557E8]" /></div>)}</div></Paper>; })()}
                     </>
@@ -3095,12 +3505,22 @@ export function MngWellDashboard() {
                       Smart Helper
                     </h1>
                     <p className="text-sm text-[#747B89]">
-                      Ask questions across all your own folders. Every answer
-                      explains what MngWell found and links back to the source
-                      document.
+                      AI Document Intelligence across your records—compares details, detects inconsistencies, tracks renewals, and cites source pages &amp; sections.
                     </p>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {authUser && aiUnlockedUntil && aiRemainingSeconds > 0 && (
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        color="warning"
+                        startIcon={<Lock className="h-4 w-4" />}
+                        onClick={handleEndAiSession}
+                        sx={{ borderRadius: 2, textTransform: "none", fontWeight: 600 }}
+                      >
+                        End Session ({formatSessionCountdown(aiRemainingSeconds)})
+                      </Button>
+                    )}
                     <Button
                       variant="contained"
                       size="small"
@@ -3132,6 +3552,83 @@ export function MngWellDashboard() {
                     </Button>
                   </div>
                 </div>
+
+                {authUser && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7EAF0] bg-white px-4 py-3 text-xs">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {!securityStatus?.hasSecurityPassword ? (
+                        <>
+                          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
+                          <span className="text-[#536078]">
+                            Create a <strong className="text-[#071A42]">Security Password</strong> before asking questions about your uploaded documents.
+                          </span>
+                        </>
+                      ) : aiUnlockedUntil && aiRemainingSeconds > 0 ? (
+                        <>
+                          <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                          <span className="font-medium text-[#027A48]">
+                            Verified session active ·{" "}
+                            <strong className="tabular-nums">
+                              {formatSessionCountdown(aiRemainingSeconds)}
+                            </strong>{" "}
+                            remaining
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="h-4 w-4 shrink-0 text-[#1557E8]" />
+                          <span className="text-[#536078]">
+                            Document session locked · Password verification opens a{" "}
+                            <strong className="text-[#071A42]">
+                              {Math.round(Number(securityStatus?.aiSessionDurationSeconds || 300) / 60)}-minute
+                            </strong>{" "}
+                            session.
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!securityStatus?.hasSecurityPassword ? (
+                        <Button
+                          size="small"
+                          variant="contained"
+                          disableElevation
+                          onClick={() => setActiveTab("settings")}
+                          sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 600, borderRadius: 1.5 }}
+                        >
+                          Set Up Password
+                        </Button>
+                      ) : (
+                        <>
+                          {!(aiUnlockedUntil && aiRemainingSeconds > 0) && (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={<Unlock className="h-3.5 w-3.5" />}
+                              onClick={() => {
+                                setPendingAiQuestion("");
+                                setAiVerifyPassword("");
+                                setAiVerifyError("");
+                                setAiVerifyOpen(true);
+                              }}
+                              sx={{ textTransform: "none", fontWeight: 600, borderRadius: 1.5 }}
+                            >
+                              Verify Password
+                            </Button>
+                          )}
+                          <Button
+                            size="small"
+                            variant="text"
+                            onClick={() => setActiveTab("settings")}
+                            sx={{ textTransform: "none", fontWeight: 600, color: "#1557E8" }}
+                          >
+                            Session Settings
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <Dialog disableScrollLock open={chatHistoryOpen} onClose={() => setChatHistoryOpen(false)} fullWidth maxWidth="sm">
                   <DialogTitle sx={{ borderBottom: "1px solid #EEF0F4", pb: 2.25 }}>
@@ -3235,7 +3732,14 @@ export function MngWellDashboard() {
                           </div>
                         </div>
                         <div className="mt-4 flex flex-wrap gap-2">
-                          {["When does my passport expire?", "What documents expire soon?", "Check my car insurance expiry"].map((suggestion) => (
+                          {[
+                            "When does my driving licence expire?",
+                            "Create a renewal plan for my driving licence",
+                            "Compare my Aadhaar and PAN names",
+                            "How do I renew a driving licence?",
+                            "Are there any missing details in my documents?",
+                            "Which of my documents have upcoming renewals?",
+                          ].map((suggestion) => (
                             <button
                               key={suggestion}
                               type="button"
@@ -3264,34 +3768,47 @@ export function MngWellDashboard() {
                               {item.q}
                             </div>
                           </div>
-                          <div className="mr-auto max-w-[96%] rounded-2xl border border-[#E7EAF0] bg-white p-4 shadow-[0_2px_10px_rgba(7,26,66,0.04)] sm:p-5">
-                            <div className="flex items-center gap-2 border-b border-[#EEF0F4] pb-3">
-                              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#1557E8]">
+                          <div className="mr-auto max-w-[94%] rounded-2xl border border-[#E7EAF0] bg-white p-4 shadow-[0_2px_10px_rgba(7,26,66,0.04)] sm:max-w-[88%] sm:p-5">
+                            <div className="flex items-center gap-2.5 border-b border-[#EEF0F4] pb-2.5">
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#1557E8]">
                                 <Sparkles className="h-4 w-4" />
                               </span>
                               <p className="text-sm font-bold text-[#071A42]">
                                 MngWell Smart Helper
                               </p>
                             </div>
-                            <p className="mt-3 whitespace-pre-line text-sm leading-7 text-[#303847]">
-                              {item.answer}
-                            </p>
+                            <MarkdownMessage content={item.answer} className="mt-3" />
+                            {item.setupSecurityAction && (
+                              <div className="mt-3">
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  disableElevation
+                                  startIcon={<ShieldCheck className="h-4 w-4" />}
+                                  onClick={() => setActiveTab("settings")}
+                                  sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 600, borderRadius: 2 }}
+                                >
+                                  Set Up Security Password
+                                </Button>
+                              </div>
+                            )}
                             {item.sources.length > 0 && (
-                              <div className="mt-4 border-t border-[#E7EAF0] pt-3">
-                                <p className="mb-2 text-xs font-semibold text-[#667085]">Sources</p>
-                                <div className="flex flex-wrap gap-2">
+                              <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-[#EEF0F4] pt-2.5 text-xs">
+                                <span className="mr-1 font-medium text-[#667085]">
+                                  {item.sources.length === 1 ? "Source:" : "Sources:"}
+                                </span>
                                 {item.sources.map((src) => (
                                   <button
                                     key={src.id}
                                     type="button"
-                                    onClick={() => jumpToDocument(src.id)}
-                                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#D6E0F5] bg-[#F8FAFF] px-3 py-2 text-left text-xs font-semibold leading-5 text-[#1557E8] transition hover:border-[#9BB7F5] hover:bg-[#EEF3FF]"
+                                    onClick={() => jumpToDocument(src.id, src.folderId)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D6E0F5] bg-[#F8FAFF] px-2.5 py-1 text-xs font-medium text-[#1557E8] transition hover:border-[#9BB7F5] hover:bg-[#EEF3FF]"
                                   >
-                                    <FileText className="h-3.5 w-3.5" />
-                                    {src.title}
+                                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{src.title}</span>
+                                    {src.page && <span className="text-[#667085]">· {src.page}</span>}
                                   </button>
                                 ))}
-                                </div>
                               </div>
                             )}
                           </div>
@@ -4105,6 +4622,40 @@ export function MngWellDashboard() {
                 )}
               </div>
             )}
+
+            {/* ============================================================ */}
+            {/* TAB: SECURITY & PRIVACY SETTINGS                             */}
+            {/* ============================================================ */}
+            {activeTab === "settings" && (
+              <SecuritySettingsPanel
+                authUser={authUser}
+                folders={folders}
+                securityStatus={securityStatus}
+                aiRemainingSeconds={aiRemainingSeconds}
+                onSecurityStatusChange={(next) => {
+                  setSecurityStatus(next);
+                  if (next?.aiSession?.active && next?.aiSession?.expiresAt) {
+                    setAiUnlockedUntil(next.aiSession.expiresAt);
+                    setAiRemainingSeconds(Number(next.aiSession.remainingSeconds || 0));
+                  } else if (next?.aiSession && !next.aiSession.active) {
+                    clearAiSecuritySession();
+                    setAiUnlockedUntil(null);
+                    setAiRemainingSeconds(0);
+                  }
+                  refreshFoldersAndDocs();
+                }}
+                onEndAiSession={handleEndAiSession}
+                onToggleFolderProtection={handleToggleFolderProtection}
+                onRequestUnlockFolder={(folder) => {
+                  setUnlockFolderTarget(folder);
+                  setUnlockFolderPassword("");
+                  setUnlockFolderError("");
+                }}
+                onLockFolder={handleLockProtectedFolder}
+                onExportRecords={handleExportRecords}
+                onBanner={setBanner}
+              />
+            )}
           </main>
         </div>
       </div>
@@ -4624,61 +5175,206 @@ export function MngWellDashboard() {
         </form>
       </Dialog>
 
-      {/* ================================================================== */}
-      {/* PRIVACY & DATA CONTROLS DIALOG                                     */}
+      {/* AI SECURITY PASSWORD VERIFICATION DIALOG                           */}
       {/* ================================================================== */}
       <Dialog
         disableScrollLock
-        open={privacyOpen}
-        onClose={() => setPrivacyOpen(false)}
-        fullWidth
+        open={aiVerifyOpen}
+        onClose={() => {
+          if (!aiVerifyLoading) {
+            setAiVerifyOpen(false);
+            setPendingAiQuestion("");
+          }
+        }}
         maxWidth="xs"
+        fullWidth
       >
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
-          Privacy &amp; Data Controls
-        </DialogTitle>
-        <DialogContent sx={{ display: "grid", gap: 2, pt: 1 }}>
-          <div className="rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] p-3.5 text-xs text-[#747B89]">
-            <p className="flex items-center gap-1.5 font-bold text-[#071A42]">
-              <ShieldCheck className="h-4 w-4 text-[#1557E8]" />
-              Your access &amp; terms
-            </p>
-            <p className="mt-1">
-              Your documents are private to your account. Terms version{" "}
-              {TERMS_INFO.version} ({TERMS_INFO.effectiveDate}).
-            </p>
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]">
+              <Lock className="h-4.5 w-4.5" />
+            </span>
+            <span>Verify Security Password</span>
           </div>
-          <Button
-            variant="outlined"
-            startIcon={<Download className="h-4 w-4" />}
-            onClick={handleExportRecords}
-            sx={{
-              textTransform: "none",
-              fontWeight: 600,
-              borderColor: "#E7EAF0",
-              color: "#071A42",
-            }}
-          >
-            Export My Records (JSON)
-          </Button>
-          <Button
-            variant="outlined"
-            color="error"
-            startIcon={<Trash2 className="h-4 w-4" />}
-            onClick={handleDeleteAllRecords}
-            sx={{ textTransform: "none", fontWeight: 600 }}
-          >
-            Delete All Session Records
-          </Button>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button
-            onClick={() => setPrivacyOpen(false)}
-            sx={{ textTransform: "none" }}
-          >
-            Close
-          </Button>
-        </DialogActions>
+        </DialogTitle>
+        <form onSubmit={handleVerifyAiPasswordSubmit}>
+          <DialogContent sx={{ display: "grid", gap: 2 }}>
+            <p className="text-xs leading-relaxed text-[#536078]">
+              Enter your MngWell Security Password to start a{" "}
+              <strong>
+                {Math.round(Number(securityStatus?.aiSessionDurationSeconds || 300) / 60)}-minute
+              </strong>{" "}
+              verified AI document session.
+            </p>
+            <TextField
+              autoFocus
+              label="MngWell Security Password"
+              type="password"
+              size="small"
+              fullWidth
+              required
+              value={aiVerifyPassword}
+              onChange={(e) => setAiVerifyPassword(e.target.value)}
+            />
+            {aiVerifyError && <Alert severity="error">{aiVerifyError}</Alert>}
+            <button
+              type="button"
+              onClick={() => {
+                setAiVerifyOpen(false);
+                setPendingAiQuestion("");
+                setActiveTab("settings");
+              }}
+              className="justify-self-start text-xs font-semibold text-[#1557E8] hover:underline"
+            >
+              Forgot security password? Recover in Settings
+            </button>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button
+              type="button"
+              onClick={() => {
+                setAiVerifyOpen(false);
+                setPendingAiQuestion("");
+              }}
+              disabled={aiVerifyLoading}
+              variant="outlined"
+              sx={cancelActionSx}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="contained"
+              disableElevation
+              disabled={aiVerifyLoading || !aiVerifyPassword}
+              sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 600 }}
+            >
+              {aiVerifyLoading ? "Verifying..." : "Verify & Continue"}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      {/* ================================================================== */}
+      {/* UNLOCK PROTECTED FOLDER DIALOG                                     */}
+      {/* ================================================================== */}
+      <Dialog
+        disableScrollLock
+        open={Boolean(unlockFolderTarget)}
+        onClose={() => !unlockFolderLoading && setUnlockFolderTarget(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+              <FolderLock className="h-4.5 w-4.5" />
+            </span>
+            <span>Unlock Protected Folder</span>
+          </div>
+        </DialogTitle>
+        <form onSubmit={handleUnlockFolderSubmit}>
+          <DialogContent sx={{ display: "grid", gap: 2 }}>
+            <p className="text-xs leading-relaxed text-[#536078]">
+              <strong>{unlockFolderTarget?.name}</strong> is password-protected. Enter your MngWell Security Password to unlock its documents for 10 minutes.
+            </p>
+            <TextField
+              autoFocus
+              label="MngWell Security Password"
+              type="password"
+              size="small"
+              fullWidth
+              required
+              value={unlockFolderPassword}
+              onChange={(e) => setUnlockFolderPassword(e.target.value)}
+            />
+            {unlockFolderError && <Alert severity="error">{unlockFolderError}</Alert>}
+            <button
+              type="button"
+              onClick={() => {
+                setUnlockFolderTarget(null);
+                setActiveTab("settings");
+              }}
+              className="justify-self-start text-xs font-semibold text-[#1557E8] hover:underline"
+            >
+              Forgot security password? Recover in Settings
+            </button>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button
+              type="button"
+              onClick={() => setUnlockFolderTarget(null)}
+              disabled={unlockFolderLoading}
+              variant="outlined"
+              sx={cancelActionSx}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="contained"
+              disableElevation
+              disabled={unlockFolderLoading || !unlockFolderPassword}
+              sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 600 }}
+            >
+              {unlockFolderLoading ? "Unlocking..." : "Unlock Folder"}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      {/* ================================================================== */}
+      {/* DISABLE FOLDER PROTECTION DIALOG                                   */}
+      {/* ================================================================== */}
+      <Dialog
+        disableScrollLock
+        open={Boolean(unprotectFolderTarget)}
+        onClose={() => !unprotectLoading && setUnprotectFolderTarget(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
+          Disable Folder Protection?
+        </DialogTitle>
+        <form onSubmit={handleConfirmDisableProtection}>
+          <DialogContent sx={{ display: "grid", gap: 2 }}>
+            <p className="text-xs leading-relaxed text-[#536078]">
+              Verify your MngWell Security Password to remove password protection from <strong>{unprotectFolderTarget?.name}</strong>.
+            </p>
+            <TextField
+              autoFocus
+              label="MngWell Security Password"
+              type="password"
+              size="small"
+              fullWidth
+              required
+              value={unprotectPassword}
+              onChange={(e) => setUnprotectPassword(e.target.value)}
+            />
+            {unprotectError && <Alert severity="error">{unprotectError}</Alert>}
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button
+              type="button"
+              onClick={() => setUnprotectFolderTarget(null)}
+              disabled={unprotectLoading}
+              variant="outlined"
+              sx={cancelActionSx}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              color="error"
+              variant="contained"
+              disableElevation
+              disabled={unprotectLoading || !unprotectPassword}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              {unprotectLoading ? "Verifying..." : "Disable Protection"}
+            </Button>
+          </DialogActions>
+        </form>
       </Dialog>
 
       <Snackbar
