@@ -196,7 +196,7 @@ const NAV_ITEMS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
   { id: "documents", label: "Documents & Folders", icon: FolderOpen },
   { id: "graph", label: "Record Graph", icon: GitFork },
-  { id: "assistant", label: "Smart Helper", icon: Sparkles },
+  { id: "assistant", label: "MngWell AI", icon: Sparkles },
   { id: "reminders", label: "Expiry & Reminders", icon: BellRing },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "renewal", label: "Renewal Help", icon: Compass },
@@ -3503,13 +3503,20 @@ export function MngWellDashboard() {
             {activeTab === "assistant" && (
               <div className="mx-auto max-w-4xl space-y-5">
                 <div className="flex flex-col gap-4 border-b border-[#E7EAF0] pb-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h1 className="text-2xl font-bold text-[#071A42]">
-                      Smart Helper
-                    </h1>
-                    <p className="text-sm text-[#747B89]">
-                      AI Document Intelligence across your records—compares details, detects inconsistencies, tracks renewals, and cites source pages &amp; sections.
-                    </p>
+                  <div className="flex items-center gap-3">
+                    <img
+                      src="/well-ai-logo.jpg"
+                      alt="MngWell AI"
+                      className="h-14 w-14 shrink-0 rounded-xl border border-[#E7EAF0] bg-white object-contain p-0.5"
+                    />
+                    <div>
+                      <h1 className="text-2xl font-bold text-[#071A42]">
+                        MngWell AI
+                      </h1>
+                      <p className="text-sm text-[#747B89]">
+                        Powered by MngWell · AI Document Intelligence across your records, renewals, and source citations.
+                      </p>
+                    </div>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     {authUser && aiUnlockedUntil && aiRemainingSeconds > 0 && (
@@ -3773,11 +3780,13 @@ export function MngWellDashboard() {
                           </div>
                           <div className="mr-auto max-w-[94%] rounded-2xl border border-[#E7EAF0] bg-white p-4 shadow-[0_2px_10px_rgba(7,26,66,0.04)] sm:max-w-[88%] sm:p-5">
                             <div className="flex items-center gap-2.5 border-b border-[#EEF0F4] pb-2.5">
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#1557E8]">
-                                <Sparkles className="h-4 w-4" />
-                              </span>
+                              <img
+                                src="/well-ai-logo.jpg"
+                                alt="MngWell AI"
+                                className="h-9 w-9 shrink-0 rounded-lg border border-[#E7EAF0] bg-white object-contain"
+                              />
                               <p className="text-sm font-bold text-[#071A42]">
-                                MngWell Smart Helper
+                                MngWell AI
                               </p>
                             </div>
                             <MarkdownMessage content={item.answer} className="mt-3" />
