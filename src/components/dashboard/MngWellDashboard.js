@@ -1962,6 +1962,9 @@ export function MngWellDashboard() {
   };
 
   const handleSelectPlan = async (targetPlan) => {
+    if (planId === "premium" && targetPlan === "free") {
+      return;
+    }
     setPlanNotice(null);
     setPlanLoading(true);
     try {
@@ -4404,10 +4407,10 @@ export function MngWellDashboard() {
                           fullWidth
                           variant={isPremium ? "contained" : "outlined"}
                           disableElevation
-                          disabled={planLoading}
-                          aria-disabled={isActive || planLoading}
+                          disabled={planLoading || (planId === "premium" && !isPremium)}
+                          aria-disabled={isActive || planLoading || (planId === "premium" && !isPremium)}
                           onClick={() => {
-                            if (!isActive) handleSelectPlan(plan.id);
+                            if (!isActive && !(planId === "premium" && !isPremium)) handleSelectPlan(plan.id);
                           }}
                           sx={{
                             mt: 3,
@@ -4443,6 +4446,8 @@ export function MngWellDashboard() {
                         >
                           {isActive
                             ? "Current Plan"
+                            : planId === "premium" && !isPremium
+                            ? "Included in Premium"
                             : planLoading
                             ? "Updating..."
                             : isPremium
