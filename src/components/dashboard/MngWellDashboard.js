@@ -4388,7 +4388,15 @@ export function MngWellDashboard() {
                           </p>
 
                           <ul className="mt-4 space-y-3 text-sm leading-relaxed">
-                            {plan.features.map((feat) => (
+                            {(isPremium
+                              ? plan.features.filter(
+                                  (f) =>
+                                    !String(f || "")
+                                      .toLowerCase()
+                                      .includes("document relationship graph")
+                                )
+                              : plan.features
+                            ).map((feat) => (
                               <li key={feat} className="flex items-start gap-2.5">
                                 <CheckCircle2
                                   className={`mt-0.5 h-4 w-4 shrink-0 ${

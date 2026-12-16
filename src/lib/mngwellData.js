@@ -39,7 +39,6 @@ export const PLANS_CONFIG = {
       "Higher per-folder file limit (exact cap TBD)",
       "Family group folders",
       "WhatsApp reminders (when selected)",
-      "Document relationship graph connecting related records",
       "Includes all Free Plan features",
     ],
     whatsappAllowed: true,
