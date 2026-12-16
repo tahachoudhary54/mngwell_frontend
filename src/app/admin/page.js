@@ -312,6 +312,12 @@ export default function AdminPage(){
                             <Field label="Price (INR)"><input className={inputClass} type="number" min="0" step="0.01" value={p.price ?? ""} placeholder="Not set" onChange={e => updatePlan(id, "price", e.target.value === "" ? null : Number(e.target.value))} /></Field>
                             <Field label="Price label"><input className={inputClass} value={p.priceLabel || ""} placeholder="e.g. Free or Contact us" onChange={e => updatePlan(id, "priceLabel", e.target.value)} /></Field>
                             <Field label="Billing period"><input className={inputClass} value={p.billingPeriod || ""} placeholder="Monthly, yearly, or free" onChange={e => updatePlan(id, "billingPeriod", e.target.value)} /></Field>
+                            {id === "premium" && (
+                              <>
+                                <Field label="Plan duration"><input className={inputClass} type="number" min="1" value={p.durationValue ?? ""} placeholder="e.g. 1, 6, 12" onChange={e => updatePlan(id, "durationValue", e.target.value === "" ? null : Number(e.target.value))} /></Field>
+                                <Field label="Duration unit"><select className={inputClass} value={p.durationUnit || "years"} onChange={e => updatePlan(id, "durationUnit", e.target.value)}><option value="months">Months</option><option value="years">Years</option></select></Field>
+                              </>
+                            )}
                           </div>
                         </section>
 
