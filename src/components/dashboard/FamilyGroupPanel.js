@@ -52,13 +52,20 @@ export default function FamilyGroupPanel({ documents = [], folders = [], current
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const currentEmail = String(currentUser?.email || "").trim().toLowerCase();
 
   const load = useCallback(async () => {
     try {
       const response = await apiFetch("/api/family");
-      setData(response);
-      const firstOwned = response.groups?.find((group) => group.isOwner);
-      const chosen = response.groups?.find((group) => group.id === selectedId) || firstOwned || response.groups?.find((group) => !group.invitation);
+      const groups = (response.groups || []).map((group) => {
+        const ownerEmail = String(group.owner?.email || group.members?.find((member) => member.role === "owner")?.email || "").trim().toLowerCase();
+        const isOwner = Boolean(group.isOwner || (currentEmail && ownerEmail === currentEmail));
+        return isOwner ? { ...group, isOwner: true, canManage: Boolean(group.canManage || response.premiumActive), readOnly: Boolean(group.readOnly && !response.premiumActive) } : group;
+      });
+      const normalizedResponse = { ...response, groups };
+      setData(normalizedResponse);
+      const firstOwned = groups.find((group) => group.isOwner);
+      const chosen = groups.find((group) => group.id === selectedId) || firstOwned || groups.find((group) => !group.invitation);
       setSelectedId(chosen?.id || "");
       if (chosen && !chosen.invitation) {
         const [sharedResponse, expiryResponse, folderResponse] = await Promise.all([
@@ -71,7 +78,7 @@ export default function FamilyGroupPanel({ documents = [], folders = [], current
         setGroupFolders(folderResponse.folders || []);
       } else { setShared({ documents: [] }); setExpiries([]); setGroupFolders([]); }
     } catch (err) { setError(err?.message || "Family Group could not be loaded."); }
-  }, [selectedId]);
+  }, [currentEmail, selectedId]);
 
   useEffect(() => {
     const refresh = () => {
@@ -97,7 +104,6 @@ export default function FamilyGroupPanel({ documents = [], folders = [], current
   };
   const chosen = data.groups.find((group) => group.id === selectedId);
   const members = chosen?.members?.filter((member) => member.role !== "owner") || [];
-  const currentEmail = String(currentUser?.email || "").trim().toLowerCase();
   const shareMembers = members.filter((member) =>
     String(member.id) !== String(currentUser?.id || "") &&
     (!currentEmail || String(member.email || "").trim().toLowerCase() !== currentEmail)
