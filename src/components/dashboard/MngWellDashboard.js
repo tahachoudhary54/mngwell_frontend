@@ -3576,6 +3576,7 @@ export function MngWellDashboard() {
                 documents={activeDocs}
                 folders={folders}
                 currentUser={authUser}
+                onRefreshDocuments={refreshFoldersAndDocs}
                 onUpgrade={() => setActiveTab("plans")}
               />
             )}
