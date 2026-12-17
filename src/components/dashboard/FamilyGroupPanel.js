@@ -1,0 +1,141 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import Button from "@mui/material/Button";
+import Paper from "@mui/material/Paper";
+import TextField from "@mui/material/TextField";
+import MenuItem from "@mui/material/MenuItem";
+import Alert from "@mui/material/Alert";
+import { Users, Plus, UserPlus, Clock3, FolderOpen, ShieldCheck, Trash2, LockKeyhole, Pencil, Check, X } from "lucide-react";
+
+const cardSx = { border: "1px solid #DCE6F6", borderRadius: 3, p: { xs: 2, sm: 2.5 }, backgroundColor: "#FFFFFF", boxShadow: "0 2px 10px rgba(7, 26, 66, 0.035)" };
+
+export default function FamilyGroupPanel({ documents = [], currentPlan, onUpgrade }) {
+  const [data, setData] = useState({ groups: [], premiumActive: false, memberLimit: 5 });
+  const [selectedId, setSelectedId] = useState("");
+  const [shared, setShared] = useState({ documents: [] });
+  const [groupFolders, setGroupFolders] = useState([]);
+  const [expiries, setExpiries] = useState([]);
+  const [name, setName] = useState("");
+  const [editingGroup, setEditingGroup] = useState(false);
+  const [editGroupName, setEditGroupName] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [newFolder, setNewFolder] = useState("");
+  const [selectedDocumentMembers, setSelectedDocumentMembers] = useState([]);
+  const [selectedFolderMembers, setSelectedFolderMembers] = useState([]);
+  const [shareDocumentId, setShareDocumentId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const response = await apiFetch("/api/family");
+      setData(response);
+      const firstOwned = response.groups?.find((group) => group.isOwner);
+      const chosen = response.groups?.find((group) => group.id === selectedId) || firstOwned || response.groups?.find((group) => !group.invitation);
+      setSelectedId(chosen?.id || "");
+      if (chosen && !chosen.invitation) {
+        const [sharedResponse, expiryResponse, folderResponse] = await Promise.all([
+          apiFetch(`/api/family/groups/${chosen.id}/documents`),
+          apiFetch(`/api/family/groups/${chosen.id}/expiries`),
+          apiFetch(`/api/family/groups/${chosen.id}/folders`),
+        ]);
+        setShared(sharedResponse);
+        setExpiries(expiryResponse.documents || []);
+        setGroupFolders(folderResponse.folders || []);
+      } else { setShared({ documents: [] }); setExpiries([]); setGroupFolders([]); }
+    } catch (err) { setError(err?.message || "Family Group could not be loaded."); }
+  }, [selectedId]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => { load(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  const run = async (action, success) => {
+    setBusy(true); setError(""); setNotice("");
+    try { const result = await action(); setNotice(typeof success === "function" ? success(result) : success); await load(); }
+    catch (err) { setError(err?.message || "That action could not be completed."); }
+    finally { setBusy(false); }
+  };
+  const chosen = data.groups.find((group) => group.id === selectedId);
+  const members = chosen?.members?.filter((member) => member.role !== "owner") || [];
+  const manageable = Boolean(chosen?.isOwner && chosen?.canManage);
+  const invited = data.groups.filter((group) => group.invitation);
+
+  return <div className="space-y-5">
+    <header className="flex flex-wrap items-start gap-3">
+      <div><div className="flex items-center gap-2"><Users className="h-6 w-6 text-[#1557E8]" /><h1 className="text-2xl font-bold text-[#071A42]">Family Group</h1><span className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-xs font-bold text-[#1557E8]">PREMIUM</span></div><p className="mt-1 text-sm text-[#64748B]">Share selected folders or papers with people you trust. Your personal papers stay private.</p></div>
+    </header>
+    {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
+    {notice && <Alert severity="success" onClose={() => setNotice("")}>{notice}</Alert>}
+    {!data.premiumActive && data.groups.length === 0 && <Paper sx={{ ...cardSx, minHeight: { xs: "52vh", md: "62vh" }, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: 2.5 }}>
+      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#EEF3FF]"><Users className="h-8 w-8 text-[#1557E8]" /></div>
+      <div><h2 className="text-xl font-bold text-[#071A42]">Share documents with your family</h2><p className="mt-2 max-w-lg text-sm text-[#64748B]">Upgrade to Premium to create a family group, invite members, and choose which folders or papers they can access.</p></div>
+      <Button onClick={onUpgrade} variant="contained" size="large" sx={{ textTransform: "none", fontWeight: 700, px: 3 }}>Upgrade to Premium</Button>
+    </Paper>}
+    {invited.map((group) => <Paper key={group.id} sx={cardSx}><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-bold text-[#071A42]">Invitation to {group.invitation.groupName}</p><p className="text-sm text-[#64748B]">From {group.invitation.owner?.name || group.invitation.owner?.email || "a MngWell member"}</p></div><div className="flex gap-2"><Button disabled={busy} variant="outlined" onClick={() => run(() => apiFetch(`/api/family/invitations/${group.id}/respond`, { method: "POST", body: JSON.stringify({ accepted: false }) }), "Invitation declined.")}>Decline</Button><Button disabled={busy} variant="contained" onClick={() => run(() => apiFetch(`/api/family/invitations/${group.id}/respond`, { method: "POST", body: JSON.stringify({ accepted: true }) }), "You joined the family group.")}>Accept invitation</Button></div></div></Paper>)}
+    {!data.groups.some((group) => group.isOwner) && data.premiumActive && <Paper sx={{ ...cardSx, borderColor: "#C9DAFF", background: "linear-gradient(135deg, #FFFFFF 0%, #F7FAFF 100%)" }}>
+      <div className="flex items-start gap-3">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#EEF3FF] text-[#1557E8]"><Users size={21} /></div>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-bold text-[#071A42]">Create your family group</h2>
+          <p className="mt-1 text-sm leading-6 text-[#536A91]">Invite up to {data.memberLimit - 1} verified MngWell accounts. Members can only access what you choose to share.</p>
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+            <TextField size="small" label="Family group name" placeholder="e.g. The Choudhary family" value={name} onChange={(e) => setName(e.target.value)} fullWidth />
+            <Button disabled={busy || !name.trim()} variant="contained" startIcon={<Plus size={17} />} sx={{ width: { xs: "100%", sm: "auto" }, minWidth: { sm: 160 }, flexShrink: 0, whiteSpace: "nowrap", py: 1.25, textTransform: "none", fontWeight: 700, boxShadow: "none", "&:hover": { boxShadow: "0 5px 14px rgba(21, 87, 232, 0.2)" }, "&.Mui-disabled": { color: "#6682BE", backgroundColor: "#DCE8FF" } }} onClick={() => run(() => apiFetch("/api/family/groups", { method: "POST", body: JSON.stringify({ name }) }), "Family group created.")}>Create group</Button>
+          </div>
+        </div>
+      </div>
+    </Paper>}
+    {data.groups.filter((group) => !group.invitation).length > 1 && <TextField select size="small" label="Family group" value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>{data.groups.filter((group) => !group.invitation).map((group) => <MenuItem key={group.id} value={group.id}>{group.name}</MenuItem>)}</TextField>}
+    {chosen && !chosen.invitation && <>
+      {!chosen.canManage && chosen.isOwner && <Alert severity="warning">Your Premium plan is inactive. Group data is preserved and management is read-only until renewal. Members retain access only to content already shared with them.</Alert>}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,.8fr)]">
+        <Paper sx={cardSx}>
+          <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h2 className="break-words text-lg font-bold text-[#071A42]">{chosen.name}</h2><p className="mt-1 text-sm text-[#64748B]">{chosen.members?.length || 0} of {chosen.memberLimit} people</p></div><div className="flex items-center gap-2">{manageable && <><Button size="small" variant="outlined" startIcon={<Pencil size={15} />} onClick={() => { setEditGroupName(chosen.name); setEditingGroup((value) => !value); }} sx={{ textTransform: "none", whiteSpace: "nowrap" }}>{editingGroup ? "Cancel edit" : "Edit group"}</Button><Button size="small" color="error" variant="outlined" startIcon={<Trash2 size={15} />} disabled={busy} onClick={() => { if (window.confirm(`Delete “${chosen.name}”? This removes the family group, all shared family folders and their stored documents, and revokes member access. Personal papers shared with the group will remain in your account.`)) run(() => apiFetch(`/api/family/groups/${chosen.id}`, { method: "DELETE" }), "Family group deleted."); }} sx={{ textTransform: "none", whiteSpace: "nowrap" }}>Delete group</Button></>}<Users className="ml-1 h-5 w-5 shrink-0 text-[#1557E8]" /></div></div>
+          {editingGroup && manageable && <form className="mt-4 flex flex-col gap-2 border-t border-[#DCE6F6] pt-4 sm:flex-row" onSubmit={(event) => { event.preventDefault(); run(async () => { await apiFetch(`/api/family/groups/${chosen.id}`, { method: "PATCH", body: JSON.stringify({ name: editGroupName }) }); setEditingGroup(false); }, "Family group name updated."); }}><TextField size="small" label="Family group name" value={editGroupName} onChange={(event) => setEditGroupName(event.target.value)} fullWidth inputProps={{ maxLength: 80 }} /><Button type="submit" variant="contained" disabled={busy || !editGroupName.trim() || editGroupName.trim() === chosen.name} startIcon={<Check size={16} />} sx={{ whiteSpace: "nowrap", textTransform: "none" }}>Save name</Button><Button type="button" variant="text" disabled={busy} onClick={() => setEditingGroup(false)} startIcon={<X size={16} />} sx={{ whiteSpace: "nowrap", textTransform: "none" }}>Cancel</Button></form>}
+          <div className="mt-4 space-y-2">{chosen.members?.map((member) => <div key={member.id} className="flex items-center justify-between gap-2 rounded-xl bg-[#F7F9FC] px-3 py-2.5"><div className="min-w-0"><p className="truncate text-sm font-semibold text-[#071A42]">{member.email}</p><p className="text-xs text-[#64748B]">{member.role === "owner" ? "Group owner" : "Accepted member"}</p></div>{manageable && member.role !== "owner" && <Button size="small" color="error" disabled={busy} onClick={() => run(() => apiFetch(`/api/family/groups/${chosen.id}/members/${member.id}`, { method: "DELETE" }), "Member access removed.")}>Remove</Button>}</div>)}</div>
+          {manageable && <div className="mt-4 flex flex-col gap-2 sm:flex-row"><TextField size="small" type="email" label="Invite verified account by email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} fullWidth /><Button disabled={busy || !inviteEmail.trim()} variant="outlined" startIcon={<UserPlus size={17} />} onClick={() => run(async () => { const result = await apiFetch(`/api/family/groups/${chosen.id}/invitations`, { method: "POST", body: JSON.stringify({ email: inviteEmail }) }); setInviteEmail(""); return result; }, (result) => result.emailSent ? "Invitation created and emailed. The recipient can also accept it from Notifications." : "Invitation created. The recipient can accept it from Notifications; email delivery is unavailable, so check the backend Resend configuration.")}>Invite</Button></div>}
+          {manageable && chosen.pendingInvitations?.length > 0 && <div className="mt-4 border-t border-[#E2E8F0] pt-3"><p className="mb-2 text-sm font-semibold text-[#071A42]">Pending invitations</p>{chosen.pendingInvitations.map((invite) => <div key={invite.id} className="flex flex-wrap items-center justify-between gap-2 py-1 text-sm text-[#536078]"><span>{invite.email}</span><div className="flex items-center gap-1"><Button size="small" onClick={() => run(() => apiFetch(`/api/family/groups/${chosen.id}/invitations`, { method: "POST", body: JSON.stringify({ email: invite.email }) }), (result) => result.emailSent ? "Invitation email resent. The invite is also available in Notifications." : "Invitation remains available in Notifications, but email delivery is unavailable. Check the backend Resend configuration.")}>Resend</Button><Button size="small" color="error" onClick={() => run(() => apiFetch(`/api/family/groups/${chosen.id}/members/${invite.id}`, { method: "DELETE" }), "Invitation cancelled.")}>Cancel</Button></div></div>)}</div>}
+        </Paper>
+        <Paper sx={cardSx}>
+          <h2 className="text-lg font-bold text-[#071A42]">Share existing paper</h2><p className="mt-1 text-sm text-[#64748B]">This creates a permission link. It does not move or copy your paper.</p>
+          {manageable ? <><TextField select size="small" fullWidth label="Choose your paper" value={shareDocumentId} onChange={(e) => setShareDocumentId(e.target.value)} sx={{ mt: 2 }}><MenuItem value="">Select a paper</MenuItem>{documents.filter((doc) => doc.status === "active").map((doc) => <MenuItem key={doc.id} value={doc.id}>{doc.title}</MenuItem>)}</TextField><MemberChoices members={members} value={selectedDocumentMembers} onChange={setSelectedDocumentMembers} /><Button disabled={busy || !shareDocumentId || !selectedDocumentMembers.length} fullWidth variant="contained" sx={{ mt: 2 }} onClick={() => run(async () => { await apiFetch(`/api/family/groups/${chosen.id}/documents/${shareDocumentId}/share`, { method: "POST", body: JSON.stringify({ memberIds: selectedDocumentMembers }) }); setShareDocumentId(""); setSelectedDocumentMembers([]); }, "Paper shared with selected members.")}>Share paper</Button></> : <p className="mt-4 rounded-xl bg-[#F7F9FC] p-3 text-sm text-[#64748B]">Only the group owner can change sharing.</p>}
+        </Paper>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Paper sx={cardSx}>
+          <div className="flex items-center gap-2"><FolderOpen className="h-5 w-5 text-[#1557E8]" /><h2 className="text-lg font-bold text-[#071A42]">Shared folders</h2></div>
+          {groupFolders.length ? <div className="mt-4 grid gap-3 sm:grid-cols-2">{groupFolders.map((folder) => <article key={folder.id} className="flex min-w-0 items-center gap-3 rounded-[22px] border border-[#DCE6F6] bg-white p-3 sm:p-4">
+            <div className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl bg-[#F5F8FF] p-3">
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#EAF0FF] text-[#1557E8] sm:h-14 sm:w-14"><FolderOpen className="h-7 w-7" /></span>
+              <div className="min-w-0"><h3 className="truncate font-bold text-[#071A42]">{folder.name}</h3><p className="mt-1 text-xs text-[#64748B]">{folder.protected ? "Password protected · members cannot open" : "Shared family folder"}</p></div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {folder.protected && <span className="grid h-9 w-9 place-items-center text-[#64748B]" title="Password protected"><LockKeyhole size={18} /></span>}
+              {manageable && <Button aria-label={`Delete ${folder.name}`} title="Delete folder" size="small" color="error" disabled={busy} onClick={() => { if (window.confirm(`Delete “${folder.name}” and all documents stored in it? This cannot be undone.`)) run(() => apiFetch(`/api/family/groups/${chosen.id}/folders/${folder.id}`, { method: "DELETE" }), "Family folder and its documents deleted."); }} sx={{ minWidth: 38, width: 38, height: 38, p: 0, borderRadius: 2 }}><Trash2 size={18} /></Button>}
+            </div>
+          </article>)}</div> : <p className="mt-3 rounded-xl bg-[#F5F8FF] p-4 text-sm text-[#536A91]">No family folders have been created yet. Create one below after inviting and accepting at least one member.</p>}
+        </Paper>
+        <Paper sx={cardSx}><div className="flex items-center gap-2"><FolderOpen className="h-5 w-5 text-[#1557E8]" /><h2 className="text-lg font-bold text-[#071A42]">Shared papers</h2></div>{shared.documents?.length ? <div className="mt-3 divide-y divide-[#E2E8F0]">{shared.documents.map((doc) => <div key={doc._id || doc.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate font-semibold text-[#071A42]">{doc.title}</p><p className="text-xs text-[#64748B]">{doc.folder?.name || "Shared paper"} · Shared by {doc.sharedBy || "you"}</p></div><div className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 shrink-0 text-[#1557E8]" />{manageable && doc.canRevokeShare && <Button size="small" color="error" onClick={() => run(() => apiFetch(`/api/family/groups/${chosen.id}/documents/${doc.id || doc._id}/share`, { method: "DELETE" }), "Paper access revoked.")}>Revoke</Button>}</div></div>)}</div> : <p className="mt-3 rounded-xl bg-[#F7F9FC] p-4 text-sm text-[#64748B]">No papers are shared with this group yet.</p>}</Paper>
+        <Paper sx={cardSx}><div className="flex items-center gap-2"><Clock3 className="h-5 w-5 text-[#1557E8]" /><h2 className="text-lg font-bold text-[#071A42]">Family expiry overview</h2></div>{expiries.length ? <div className="mt-3 divide-y divide-[#E2E8F0]">{expiries.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate font-semibold text-[#071A42]">{item.name}</p><p className="text-xs text-[#64748B]">{item.ownerName} · {item.expiryDate}</p></div><span className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${item.status === "Expired" ? "bg-red-50 text-red-700" : item.status === "Expiring Soon" ? "bg-amber-50 text-amber-800" : "bg-[#EEF3FF] text-[#1557E8]"}`}>{item.status}</span></div>)}</div> : <p className="mt-3 rounded-xl bg-[#F7F9FC] p-4 text-sm text-[#64748B]">No shared papers have expiry dates.</p>}</Paper>
+      </div>
+      {manageable && <Paper sx={cardSx}><h2 className="text-lg font-bold text-[#071A42]">Create a shared family folder</h2><p className="mt-1 text-sm text-[#64748B]">Folder access is limited to the accepted members you choose.</p><TextField size="small" label="Folder name" value={newFolder} onChange={(e) => setNewFolder(e.target.value)} fullWidth sx={{ mt: 2 }} /><MemberChoices members={members} value={selectedFolderMembers} onChange={setSelectedFolderMembers} /><Button disabled={busy || !newFolder.trim() || !selectedFolderMembers.length} variant="contained" startIcon={<Plus size={17} />} sx={{ mt: 2 }} onClick={() => run(async () => { await apiFetch(`/api/family/groups/${chosen.id}/folders`, { method: "POST", body: JSON.stringify({ name: newFolder, memberIds: selectedFolderMembers }) }); setNewFolder(""); setSelectedFolderMembers([]); }, "Family folder created for selected members.")}>Create shared folder</Button></Paper>}
+      {manageable && groupFolders.length > 0 && <Paper sx={cardSx}><h2 className="text-lg font-bold text-[#071A42]">Folder access</h2><p className="mt-1 text-sm text-[#64748B]">Change who can open each family folder. Protected folders remain inaccessible to members.</p><div className="mt-3 space-y-3">{groupFolders.map((folder) => <FolderAccessEditor key={`${folder.id}-${(folder.memberIds || []).join(",")}`} folder={folder} members={members} busy={busy} onSave={(memberIds) => run(() => apiFetch(`/api/family/groups/${chosen.id}/folders/${folder.id}/access`, { method: "PATCH", body: JSON.stringify({ memberIds }) }), "Folder access updated.")} />)}</div></Paper>}
+    </>}
+    {chosen?.isOwner && chosen.readOnly && <div className="flex items-start gap-3 rounded-xl border border-[#D6E0F5] bg-[#F4F7FF] p-4 text-sm text-[#536078]"><Trash2 className="h-4 w-4 shrink-0 text-[#1557E8]" />Protected family folders cannot be opened by members. Remove folder protection to share content; existing group files remain stored.</div>}
+  </div>;
+}
+
+function MemberChoices({ members, value, onChange }) {
+  if (!members.length) return <p className="mt-3 text-xs text-[#64748B]">Invite and accept a member before sharing.</p>;
+  return <div className="mt-3"><p className="mb-1 text-xs font-semibold text-[#536078]">Choose who can access this</p><div className="flex flex-wrap gap-2">{members.map((member) => { const checked = value.includes(member.id); return <label key={member.id} className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-2 text-xs ${checked ? "border-[#1557E8] bg-[#EEF3FF] text-[#123B9B]" : "border-[#E2E8F0] text-[#536078]"}`}><input type="checkbox" checked={checked} onChange={() => onChange(checked ? value.filter((id) => id !== member.id) : [...value, member.id])} />{member.email}</label>; })}</div></div>;
+}
+
+function FolderAccessEditor({ folder, members, busy, onSave }) {
+  const [selected, setSelected] = useState(folder.memberIds || []);
+  return <div className="rounded-xl border border-[#E2E8F0] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold text-[#071A42]">{folder.name}</p>{folder.protected && <p className="text-xs text-amber-700">Protected. Members cannot open it until protection is removed.</p>}</div><Button size="small" disabled={busy || folder.protected} onClick={() => onSave(selected)}>Save access</Button></div><MemberChoices members={members} value={selected} onChange={setSelected} /></div>;
+}
