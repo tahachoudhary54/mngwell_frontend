@@ -1,5 +1,7 @@
 "use client";
 
+import { useLanguage } from "@/lib/i18n";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Paper from "@mui/material/Paper";
 import Button from "@mui/material/Button";
@@ -72,6 +74,7 @@ export function DocumentRelationshipGraph({
   onOpenDocument,
   onBanner,
 }) {
+  const { t } = useLanguage();
   const [graph, setGraph] = useState({ nodes: [], edges: [] });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -201,13 +204,8 @@ export function DocumentRelationshipGraph({
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF3FF] text-[#1557E8]">
           <Lock className="h-5 w-5" strokeWidth={1.75} />
         </div>
-        <h2 className="mt-4 text-xl font-semibold text-[#071A42]">
-          Document Relationship Graph
-        </h2>
-        <p className="mx-auto mt-2 max-w-md text-sm text-[#747B89]">
-          Connect related records automatically—such as Vehicle RC, Insurance,
-          Driving Licence, and Passport—and add custom links on the Premium Plan.
-        </p>
+        <h2 className="mt-4 text-xl font-semibold text-[#071A42]">{t("Document Relationship Graph")}</h2>
+        <p className="mx-auto mt-2 max-w-md text-sm text-[#747B89]">{t("Connect related records automatically—such as Vehicle RC, Insurance,\n          Driving Licence, and Passport—and add custom links on the Premium Plan.")}</p>
         <Button
           variant="contained"
           onClick={onUpgrade}
@@ -220,9 +218,7 @@ export function DocumentRelationshipGraph({
             boxShadow: "none",
             "&:hover": { backgroundColor: "#0F3A96", boxShadow: "none" },
           }}
-        >
-          View Premium Plan
-        </Button>
+        >{t("View Premium Plan")}</Button>
       </Paper>
     );
   }
@@ -231,12 +227,8 @@ export function DocumentRelationshipGraph({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold text-[#071A42]">
-            Document Relationship Graph
-          </h2>
-          <p className="mt-0.5 text-sm text-[#747B89]">
-            Explore how your saved papers connect by vehicle, holder, folder, or manual links.
-          </p>
+          <h2 className="text-xl font-semibold text-[#071A42]">{t("Document Relationship Graph")}</h2>
+          <p className="mt-0.5 text-sm text-[#747B89]">{t("Explore how your saved papers connect by vehicle, holder, folder, or manual links.")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <TextField
@@ -253,13 +245,13 @@ export function DocumentRelationshipGraph({
               },
             }}
           >
-            <MenuItem value="all">All connections</MenuItem>
-            <MenuItem value="manual">Manual links</MenuItem>
-            <MenuItem value="vehicle">Same vehicle</MenuItem>
-            <MenuItem value="holder">Same holder</MenuItem>
-            <MenuItem value="reference">Shared ID</MenuItem>
-            <MenuItem value="category">Related topic</MenuItem>
-            <MenuItem value="folder">Same folder</MenuItem>
+            <MenuItem value="all">{t("All connections")}</MenuItem>
+            <MenuItem value="manual">{t("Manual links")}</MenuItem>
+            <MenuItem value="vehicle">{t("Same vehicle")}</MenuItem>
+            <MenuItem value="holder">{t("Same holder")}</MenuItem>
+            <MenuItem value="reference">{t("Shared ID")}</MenuItem>
+            <MenuItem value="category">{t("Related topic")}</MenuItem>
+            <MenuItem value="folder">{t("Same folder")}</MenuItem>
           </TextField>
           <Button
             variant="outlined"
@@ -274,9 +266,7 @@ export function DocumentRelationshipGraph({
               backgroundColor: "#FFFFFF",
               color: "#071A42",
             }}
-          >
-            Refresh
-          </Button>
+          >{t("Refresh")}</Button>
         </div>
       </div>
 
@@ -292,7 +282,7 @@ export function DocumentRelationshipGraph({
             fontSize: "0.875rem",
           }}
         >
-          {error}
+          {t(error)}
         </Paper>
       )}
 
@@ -310,7 +300,7 @@ export function DocumentRelationshipGraph({
           }}
         >
           <CircularProgress size={20} />
-          <span className="text-sm text-[#747B89]">Building relationship graph…</span>
+          <span className="text-sm text-[#747B89]">{t("Building relationship graph…")}</span>
         </Paper>
       ) : graph.nodes.length === 0 ? (
         <Paper
@@ -323,12 +313,8 @@ export function DocumentRelationshipGraph({
           }}
         >
           <GitFork className="mx-auto h-7 w-7 text-[#747B89]" strokeWidth={1.5} />
-          <p className="mt-3 text-base font-semibold text-[#071A42]">
-            No active documents yet
-          </p>
-          <p className="mt-1 text-sm text-[#747B89]">
-            Upload two or more documents to see automatic and manual connections here.
-          </p>
+          <p className="mt-3 text-base font-semibold text-[#071A42]">{t("No active documents yet")}</p>
+          <p className="mt-1 text-sm text-[#747B89]">{t("Upload two or more documents to see automatic and manual connections here.")}</p>
         </Paper>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)]">
@@ -344,9 +330,8 @@ export function DocumentRelationshipGraph({
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E7EAF0] bg-[#F8F9FC] px-4 py-2.5 text-xs text-[#747B89]">
               <span>
-                {graph.nodes.length} records · {filteredEdges.length} connections
-              </span>
-              <span>Click any node to inspect or link</span>
+                {graph.nodes.length}{t("records ·")}{filteredEdges.length}{t("connections")}</span>
+              <span>{t("Click any node to inspect or link")}</span>
             </div>
 
             <div className="overflow-x-auto p-3">
@@ -354,7 +339,7 @@ export function DocumentRelationshipGraph({
                 viewBox={`0 0 ${width} ${height}`}
                 className="h-auto w-full min-w-[540px]"
                 role="img"
-                aria-label="Document relationship graph"
+                aria-label={t("Document relationship graph")}
               >
                 {/* Edges */}
                 {filteredEdges.map((edge) => {
@@ -470,8 +455,7 @@ export function DocumentRelationshipGraph({
                     <h3 className="mt-2 truncate text-base font-semibold text-[#071A42]">
                       {selectedNode.title}
                     </h3>
-                    <p className="text-xs text-[#747B89]">
-                      Folder: {selectedNode.folderName}
+                    <p className="text-xs text-[#747B89]">{t("Folder:")}{selectedNode.folderName}
                       {selectedNode.expiryDate ? ` · Expiry: ${selectedNode.expiryDate}` : ""}
                     </p>
                   </div>
@@ -486,19 +470,13 @@ export function DocumentRelationshipGraph({
                       color: "#071A42",
                       flexShrink: 0,
                     }}
-                  >
-                    Open
-                  </Button>
+                  >{t("Open")}</Button>
                 </div>
 
                 <div className="border-t border-[#E7EAF0] pt-3">
-                  <p className="text-xs font-semibold text-[#071A42]">
-                    Connected records ({connectedEdges.length})
-                  </p>
+                  <p className="text-xs font-semibold text-[#071A42]">{t("Connected records (")}{connectedEdges.length}{t(")")}</p>
                   {connectedEdges.length === 0 ? (
-                    <p className="mt-2 text-xs text-[#747B89]">
-                      No connections match the current filter. Link another record below.
-                    </p>
+                    <p className="mt-2 text-xs text-[#747B89]">{t("No connections match the current filter. Link another record below.")}</p>
                   ) : (
                     <div className="mt-2 space-y-2">
                       {connectedEdges.map((edge) => {
@@ -521,7 +499,7 @@ export function DocumentRelationshipGraph({
                                 {other.title}
                               </span>
                               <span className="mt-0.5 block truncate text-[11px] text-[#747B89]">
-                                {EDGE_LABELS[edge.kind] || edge.kind}: {edge.reason}
+                                {EDGE_LABELS[edge.kind] || edge.kind}{t(":")}{edge.reason}
                               </span>
                             </button>
                             {edge.kind === "manual" && (
@@ -544,9 +522,7 @@ export function DocumentRelationshipGraph({
 
                 {linkableTargets.length > 0 && (
                   <div className="border-t border-[#E7EAF0] pt-3">
-                    <p className="mb-2 text-xs font-semibold text-[#071A42]">
-                      Link another record manually
-                    </p>
+                    <p className="mb-2 text-xs font-semibold text-[#071A42]">{t("Link another record manually")}</p>
                     <div className="flex gap-2">
                       <TextField
                         select
@@ -562,11 +538,10 @@ export function DocumentRelationshipGraph({
                           },
                         }}
                       >
-                        <MenuItem value="">Select document…</MenuItem>
+                        <MenuItem value="">{t("Select document…")}</MenuItem>
                         {linkableTargets.map((t) => (
                           <MenuItem key={t.id} value={t.id}>
-                            {t.title} ({t.docType})
-                          </MenuItem>
+                            {t.title}{t("(")}{t.docType}{t(")")}</MenuItem>
                         ))}
                       </TextField>
                       <Button
@@ -583,15 +558,13 @@ export function DocumentRelationshipGraph({
                           flexShrink: 0,
                           "&:hover": { backgroundColor: "#0F3A96", boxShadow: "none" },
                         }}
-                      >
-                        Link
-                      </Button>
+                      >{t("Link")}</Button>
                     </div>
                   </div>
                 )}
               </div>
             ) : (
-              <p className="text-sm text-[#747B89]">Select a node to view details.</p>
+              <p className="text-sm text-[#747B89]">{t("Select a node to view details.")}</p>
             )}
           </Paper>
         </div>

@@ -1,5 +1,7 @@
 "use client";
 
+import { useLanguage } from "@/lib/i18n";
+
 import { motion, useReducedMotion } from "motion/react";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -43,6 +45,7 @@ export function AiOcrScanExperience({
   onRetry,
   onContinueToReview,
 }) {
+  const { t } = useLanguage();
   const prefersReduced = useReducedMotion();
   const isImage = Boolean(file?.type?.startsWith("image/") && previewUrl);
   const fields = ocrResult?.fields || {};
@@ -96,17 +99,17 @@ export function AiOcrScanExperience({
           <div>
             <p className="text-sm font-semibold text-[#071A42]">
               {phase === "error"
-                ? "Could not read this document"
+                ? t("Could not read this document")
                 : phase === "complete"
-                ? "Your document is understood."
-                : progressText || "Scanning document"}
+                ? t("Your document is understood.")
+                : t(progressText || "Scanning document")}
             </p>
             <p className="text-xs text-[#747B89]">
               {phase === "error"
-                ? errorText || "Retry scanning or enter details manually."
+                ? t(errorText || "Retry scanning or enter details manually.")
                 : phase === "complete"
-                ? "Review the extracted details before saving."
-                : `${file?.name || "Document"} · Not saved yet`}
+                ? t("Review the extracted details before saving.")
+                : `${file?.name || t("Document")} · ${t("Not saved yet")}`}
             </p>
           </div>
         </div>
@@ -201,7 +204,7 @@ export function AiOcrScanExperience({
                         </span>
                       </div>
                       <Chip
-                        label="PDF"
+                        label={t("PDF")}
                         size="small"
                         sx={{
                           height: 20,
@@ -334,17 +337,17 @@ export function AiOcrScanExperience({
                 <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#071A42]">
                   <FileText className="h-4 w-4 text-[#747B89]" strokeWidth={1.5} />
                   {phase === "complete"
-                    ? "Extracted details"
+                    ? t("Extracted details")
                     : phase === "error"
-                    ? "Extraction stopped"
-                    : "Reading fields"}
+                    ? t("Extraction stopped")
+                    : t("Reading fields")}
                 </span>
                 <span className="text-xs text-[#747B89] tabular-nums">
                   {phase === "complete"
-                    ? `${extractedRows.length} found`
+                    ? `${extractedRows.length} ${t("found")}`
                     : phase === "error"
-                    ? "0 saved"
-                    : "Scanning"}
+                    ? `0 ${t("saved")}`
+                    : t("Scanning")}
                 </span>
               </div>
 
@@ -394,10 +397,7 @@ export function AiOcrScanExperience({
               {phase === "complete" && (
                 <>
                   {extractedRows.length === 0 ? (
-                    <p className="mt-4 rounded-xl border border-dashed border-[#E7EAF0] bg-[#F8F9FC] p-4 text-xs text-[#747B89]">
-                      No text fields were detected automatically. Continue to
-                      enter details manually.
-                    </p>
+                    <p className="mt-4 rounded-xl border border-dashed border-[#E7EAF0] bg-[#F8F9FC] p-4 text-xs text-[#747B89]">{t("No text fields were detected automatically. Continue to\n                      enter details manually.")}</p>
                   ) : (
                     <List disablePadding sx={{ mt: 0.5 }}>
                       {extractedRows.map((row, idx) => (
@@ -421,7 +421,7 @@ export function AiOcrScanExperience({
                             }
                           >
                             <ListItemText
-                              primary={row.label}
+                              primary={t(row.label)}
                               slotProps={{
                                 primary: {
                                   fontSize: "0.8125rem",
@@ -461,9 +461,7 @@ export function AiOcrScanExperience({
                   borderRadius: 2,
                   "&:hover": { backgroundColor: "#071A42" },
                 }}
-              >
-                Review &amp; Edit Details
-              </Button>
+              >{t("Review & Edit Details")}</Button>
             )}
 
             {phase === "error" && (
@@ -480,9 +478,7 @@ export function AiOcrScanExperience({
                     fontWeight: 600,
                     borderRadius: 2,
                   }}
-                >
-                  Retry Scan
-                </Button>
+                >{t("Retry Scan")}</Button>
                 <Button
                   variant="outlined"
                   size="small"
@@ -494,9 +490,7 @@ export function AiOcrScanExperience({
                     fontWeight: 600,
                     borderRadius: 2,
                   }}
-                >
-                  Enter Manually
-                </Button>
+                >{t("Enter Manually")}</Button>
               </div>
             )}
           </Paper>

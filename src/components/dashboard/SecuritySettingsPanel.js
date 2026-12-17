@@ -1,5 +1,7 @@
 "use client";
 
+import { useLanguage } from "@/lib/i18n";
+
 import { useCallback, useEffect, useState } from "react";
 import Paper from "@mui/material/Paper";
 import Button from "@mui/material/Button";
@@ -71,6 +73,8 @@ export function SecuritySettingsPanel({
   onExportRecords,
   onBanner,
 }) {
+  const { t, language } = useLanguage();
+  const uiLocale = language === "hi" ? "hi-IN" : language === "mr" ? "mr-IN" : "en-IN";
   const [logs, setLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(false);
 
@@ -379,12 +383,8 @@ export function SecuritySettingsPanel({
     <div className="mx-auto flex max-w-5xl flex-col gap-6 pb-8">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E7EAF0] pb-5">
         <div>
-          <h1 className="text-2xl font-bold text-[#071A42]">
-            Security &amp; Privacy Settings
-          </h1>
-          <p className="text-sm text-[#747B89]">
-            Manage your separate MngWell Security Password, folder locks, recovery options, and access logs.
-          </p>
+          <h1 className="text-2xl font-bold text-[#071A42]">{t("Security & Privacy Settings")}</h1>
+          <p className="text-sm text-[#747B89]">{t("Manage your separate MngWell Security Password, folder locks, recovery options, and access logs.")}</p>
         </div>
         {authUser && (aiUnlocked || unlockedProtectedCount > 0) && (
           <Button
@@ -394,16 +394,12 @@ export function SecuritySettingsPanel({
             startIcon={<Lock className="h-4 w-4" />}
             onClick={handleLockAll}
             sx={{ textTransform: "none", fontWeight: 600, borderRadius: 2 }}
-          >
-            Lock all active sessions
-          </Button>
+          >{t("Lock all active sessions")}</Button>
         )}
       </div>
 
       {!authUser && (
-        <Alert severity="info" sx={{ borderRadius: 2.5 }}>
-          Sign in to your MngWell account to set up a Security Password, protect folders, and view security audit logs.
-        </Alert>
+        <Alert severity="info" sx={{ borderRadius: 2.5 }}>{t("Sign in to your MngWell account to set up a Security Password, protect folders, and view security audit logs.")}</Alert>
       )}
 
       {/* One-time Recovery Key Display */}
@@ -414,12 +410,8 @@ export function SecuritySettingsPanel({
           onClose={() => setShownRecoveryKey("")}
           sx={{ borderRadius: 3, border: "1px solid #FDE68A" }}
         >
-          <p className="font-bold text-[#071A42]">
-            Save your Backup Recovery Key (shown once)
-          </p>
-          <p className="mt-1 text-xs text-[#536078]">
-            Store this key somewhere safe. It is hashed with Argon2id on our servers and cannot be viewed again after you close this notice.
-          </p>
+          <p className="font-bold text-[#071A42]">{t("Save your Backup Recovery Key (shown once)")}</p>
+          <p className="mt-1 text-xs text-[#536078]">{t("Store this key somewhere safe. It is hashed with Argon2id on our servers and cannot be viewed again after you close this notice.")}</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <code className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-mono text-sm font-bold tracking-wider text-[#071A42]">
               {shownRecoveryKey}
@@ -444,7 +436,7 @@ export function SecuritySettingsPanel({
           sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2.5, backgroundColor: "#FFFFFF" }}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#747B89]">Security Password</span>
+            <span className="text-xs font-medium text-[#747B89]">{t("Security Password")}</span>
             {hasPassword ? (
               <ShieldCheck className="h-4 w-4 text-emerald-600" />
             ) : (
@@ -452,12 +444,12 @@ export function SecuritySettingsPanel({
             )}
           </div>
           <p className="mt-2 text-lg font-bold text-[#071A42]">
-            {hasPassword ? "Active" : "Not set"}
+            {hasPassword ? t("Active") : t("Not set")}
           </p>
           <p className="mt-1 text-xs text-[#747B89]">
             {hasPassword
-              ? `Argon2id protected · Separate from login`
-              : "Required before AI document Q&A & folder locks"}
+              ? `Argon2id ${t("protected · Separate from login")}`
+              : t("Required before AI document Q&A & folder locks")}
           </p>
         </Paper>
 
@@ -466,16 +458,16 @@ export function SecuritySettingsPanel({
           sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2.5, backgroundColor: "#FFFFFF" }}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#747B89]">Protected Folders</span>
+            <span className="text-xs font-medium text-[#747B89]">{t("Protected Folders")}</span>
             <FolderLock className="h-4 w-4 text-[#1557E8]" />
           </div>
           <p className="mt-2 text-lg font-bold text-[#071A42] tabular-nums">
-            {protectedCount} / {folders.length}
+            {protectedCount}{t("/")}{folders.length}
           </p>
           <p className="mt-1 text-xs text-[#747B89]">
             {unlockedProtectedCount > 0
-              ? `${unlockedProtectedCount} currently unlocked`
-              : "All protected folders locked"}
+              ? `${unlockedProtectedCount} ${t("currently unlocked")}`
+              : t("All protected folders locked")}
           </p>
         </Paper>
 
@@ -484,7 +476,7 @@ export function SecuritySettingsPanel({
           sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2.5, backgroundColor: "#FFFFFF" }}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#747B89]">AI Document Gate</span>
+            <span className="text-xs font-medium text-[#747B89]">{t("AI Document Gate")}</span>
             {aiUnlocked ? (
               <Unlock className="h-4 w-4 text-emerald-600" />
             ) : (
@@ -506,7 +498,7 @@ export function SecuritySettingsPanel({
           sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2.5, backgroundColor: "#FFFFFF" }}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#747B89]">Brute-Force Shield</span>
+            <span className="text-xs font-medium text-[#747B89]">{t("Brute-Force Shield")}</span>
             <ShieldCheck className="h-4 w-4 text-[#1557E8]" />
           </div>
           <p className="mt-2 text-lg font-bold text-[#071A42]">
@@ -529,13 +521,9 @@ export function SecuritySettingsPanel({
           <div>
             <div className="flex items-center gap-2">
               <Clock className="h-4 w-4 text-[#1557E8]" />
-              <h2 className="text-base font-bold text-[#071A42]">
-                AI Document Verification Session Duration
-              </h2>
+              <h2 className="text-base font-bold text-[#071A42]">{t("AI Document Verification Session Duration")}</h2>
             </div>
-            <p className="mt-1 text-xs text-[#747B89]">
-              Choose how long your verified AI session stays active after entering your Security Password. Sessions expire strictly on the backend and do not auto-extend on new messages.
-            </p>
+            <p className="mt-1 text-xs text-[#747B89]">{t("Choose how long your verified AI session stays active after entering your Security Password. Sessions expire strictly on the backend and do not auto-extend on new messages.")}</p>
           </div>
           <Chip
             size="small"
@@ -588,15 +576,13 @@ export function SecuritySettingsPanel({
                 ? { backgroundColor: "#071A42" }
                 : { borderColor: "#DCE2EC", color: "#071A42" }),
             }}
-          >
-            Custom duration
-          </Button>
+          >{t("Custom duration")}</Button>
         </div>
 
         {(customMode || !isSavedPreset) && (
           <form onSubmit={handleSaveCustomDuration} className="mt-3 flex flex-wrap items-center gap-2.5">
             <TextField
-              label="Custom duration (minutes)"
+              label={t("Custom duration (minutes)")}
               type="number"
               size="small"
               value={customMinutesInput}
@@ -620,15 +606,13 @@ export function SecuritySettingsPanel({
 
         {sessionError && (
           <Alert severity="error" sx={{ mt: 2 }}>
-            {sessionError}
+            {t(sessionError)}
           </Alert>
         )}
 
         {authUser && aiUnlocked && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs">
-            <span className="font-medium text-emerald-900">
-              Verified AI session active · <strong>{formatCountdown(aiRemainingSeconds)}</strong> remaining
-            </span>
+            <span className="font-medium text-emerald-900">{t("Verified AI session active ·")} <strong>{formatCountdown(aiRemainingSeconds)}</strong> {t("remaining")}</span>
             <Button
               size="small"
               variant="outlined"
@@ -636,9 +620,7 @@ export function SecuritySettingsPanel({
               startIcon={<Lock className="h-3.5 w-3.5" />}
               onClick={onEndAiSession}
               sx={{ textTransform: "none", fontWeight: 600, backgroundColor: "#FFFFFF" }}
-            >
-              End Session Now
-            </Button>
+            >{t("End Session Now")}</Button>
           </div>
         )}
       </Paper>
@@ -662,13 +644,11 @@ export function SecuritySettingsPanel({
               <h2 className="text-base font-bold text-[#071A42]">
                 {hasPassword ? "Change Security Password" : "Create Security Password"}
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-[#747B89]">
-                Must be at least 8 characters and separate from your regular login password.
-              </p>
+              <p className="mt-1 text-xs leading-relaxed text-[#747B89]">{t("Must be at least 8 characters and separate from your regular login password.")}</p>
             </div>
             <Chip
               size="small"
-              label="Argon2id"
+              label={t("Argon2id")}
               sx={{
                 shrink: 0,
                 backgroundColor: "#EEF3FF",
@@ -686,7 +666,7 @@ export function SecuritySettingsPanel({
               className="mt-5 flex flex-1 flex-col gap-4"
             >
               <TextField
-                label="Create Security Password"
+                label={t("Create Security Password")}
                 name="mngwell-create-security-password"
                 type={showCreatePw ? "text" : "password"}
                 size="small"
@@ -702,7 +682,7 @@ export function SecuritySettingsPanel({
                       <IconButton
                         size="small"
                         onClick={() => setShowCreatePw((v) => !v)}
-                        aria-label="Toggle password visibility"
+                        aria-label={t("Toggle password visibility")}
                       >
                         {showCreatePw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </IconButton>
@@ -711,7 +691,7 @@ export function SecuritySettingsPanel({
                 }}
               />
               <TextField
-                label="Confirm Security Password"
+                label={t("Confirm Security Password")}
                 name="mngwell-confirm-security-password"
                 type={showCreatePw ? "text" : "password"}
                 size="small"
@@ -724,7 +704,7 @@ export function SecuritySettingsPanel({
                   htmlInput: { autoComplete: "new-password" },
                 }}
               />
-              {createError && <Alert severity="error">{createError}</Alert>}
+              {createError && <Alert severity="error">{t(createError)}</Alert>}
               <div className="mt-auto flex flex-wrap items-center gap-3 pt-2">
                 <Button
                   type="submit"
@@ -752,7 +732,7 @@ export function SecuritySettingsPanel({
               className="mt-5 flex flex-1 flex-col gap-4"
             >
               <TextField
-                label="Current Security Password"
+                label={t("Current Security Password")}
                 name="mngwell-current-security-password"
                 type={showChangePw ? "text" : "password"}
                 size="small"
@@ -768,7 +748,7 @@ export function SecuritySettingsPanel({
                       <IconButton
                         size="small"
                         onClick={() => setShowChangePw((v) => !v)}
-                        aria-label="Toggle password visibility"
+                        aria-label={t("Toggle password visibility")}
                       >
                         {showChangePw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </IconButton>
@@ -777,7 +757,7 @@ export function SecuritySettingsPanel({
                 }}
               />
               <TextField
-                label="New Security Password"
+                label={t("New Security Password")}
                 name="mngwell-new-security-password"
                 type={showChangePw ? "text" : "password"}
                 size="small"
@@ -791,7 +771,7 @@ export function SecuritySettingsPanel({
                 }}
               />
               <TextField
-                label="Confirm New Security Password"
+                label={t("Confirm New Security Password")}
                 name="mngwell-confirm-new-security-password"
                 type={showChangePw ? "text" : "password"}
                 size="small"
@@ -804,7 +784,7 @@ export function SecuritySettingsPanel({
                   htmlInput: { autoComplete: "new-password" },
                 }}
               />
-              {changeError && <Alert severity="error">{changeError}</Alert>}
+              {changeError && <Alert severity="error">{t(changeError)}</Alert>}
               <div className="mt-auto flex flex-wrap items-center gap-3 pt-2">
                 <Button
                   type="submit"
@@ -840,9 +820,7 @@ export function SecuritySettingsPanel({
                     fontWeight: 600,
                     borderRadius: 2,
                   }}
-                >
-                  Regenerate Recovery Key
-                </Button>
+                >{t("Regenerate Recovery Key")}</Button>
               </div>
             </form>
           )}
@@ -862,18 +840,14 @@ export function SecuritySettingsPanel({
           }}
         >
           <div className="border-b border-[#F1F4F9] pb-4">
-            <h2 className="text-base font-bold text-[#071A42]">
-              Secure Password Recovery
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#747B89]">
-              Forgot your security password? Reset it securely using your Backup Recovery Key or an email verification code.
-            </p>
+            <h2 className="text-base font-bold text-[#071A42]">{t("Secure Password Recovery")}</h2>
+            <p className="mt-1 text-xs leading-relaxed text-[#747B89]">{t("Forgot your security password? Reset it securely using your Backup Recovery Key or an email verification code.")}</p>
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
             <Chip
               clickable
-              label="Backup Recovery Key"
+              label={t("Backup Recovery Key")}
               onClick={() => {
                 setRecoveryMode("recoveryKey");
                 setRecoveryError("");
@@ -888,7 +862,7 @@ export function SecuritySettingsPanel({
             />
             <Chip
               clickable
-              label="Email Verification Code"
+              label={t("Email Verification Code")}
               onClick={() => {
                 setRecoveryMode("email");
                 setRecoveryError("");
@@ -904,9 +878,7 @@ export function SecuritySettingsPanel({
           </div>
 
           {!hasPassword ? (
-            <p className="mt-5 rounded-xl border border-dashed border-[#D6E0F5] bg-[#F8F9FC] p-4 text-xs text-[#747B89]">
-              Recovery becomes available once you create a Security Password.
-            </p>
+            <p className="mt-5 rounded-xl border border-dashed border-[#D6E0F5] bg-[#F8F9FC] p-4 text-xs text-[#747B89]">{t("Recovery becomes available once you create a Security Password.")}</p>
           ) : (
             <form
               onSubmit={handleConfirmRecovery}
@@ -916,8 +888,7 @@ export function SecuritySettingsPanel({
               {recoveryMode === "email" ? (
                 <div className="flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] px-3.5 py-2.5 text-xs">
-                    <span className="text-[#536078]">
-                      Send 6-digit code to <strong>{authUser?.email}</strong>
+                    <span className="text-[#536078]">{t("Send 6-digit code to")}<strong>{authUser?.email}</strong>
                     </span>
                     <Button
                       type="button"
@@ -931,7 +902,7 @@ export function SecuritySettingsPanel({
                     </Button>
                   </div>
                   <TextField
-                    label="6-digit recovery code"
+                    label={t("6-digit recovery code")}
                     name="mngwell-recovery-otp"
                     size="small"
                     fullWidth
@@ -945,9 +916,9 @@ export function SecuritySettingsPanel({
                 </div>
               ) : (
                 <TextField
-                  label="Backup Recovery Key (e.g. MW-XXXX-XXXX-XXXX-XXXX)"
+                  label={t("Backup Recovery Key (e.g. MW-XXXX-XXXX-XXXX-XXXX)")}
                   name="mngwell-backup-recovery-key"
-                  placeholder="MW-XXXX-XXXX-XXXX-XXXX"
+                  placeholder={t("MW-XXXX-XXXX-XXXX-XXXX")}
                   size="small"
                   fullWidth
                   required
@@ -963,7 +934,7 @@ export function SecuritySettingsPanel({
                 />
               )}
               <TextField
-                label="New Security Password"
+                label={t("New Security Password")}
                 name="mngwell-recovery-new-password"
                 type="password"
                 size="small"
@@ -976,7 +947,7 @@ export function SecuritySettingsPanel({
                 }}
               />
               <TextField
-                label="Confirm New Security Password"
+                label={t("Confirm New Security Password")}
                 name="mngwell-recovery-confirm-password"
                 type="password"
                 size="small"
@@ -988,7 +959,7 @@ export function SecuritySettingsPanel({
                   htmlInput: { autoComplete: "new-password" },
                 }}
               />
-              {recoveryError && <Alert severity="error">{recoveryError}</Alert>}
+              {recoveryError && <Alert severity="error">{t(recoveryError)}</Alert>}
               <div className="mt-auto flex flex-wrap items-center gap-3 pt-2">
                 <Button
                   type="submit"
@@ -1020,12 +991,8 @@ export function SecuritySettingsPanel({
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#071A42]">
-              Folder Protection Management
-            </h2>
-            <p className="mt-1 text-xs text-[#747B89]">
-              Require your MngWell Security Password before opening or accessing documents inside sensitive folders.
-            </p>
+            <h2 className="text-base font-bold text-[#071A42]">{t("Folder Protection Management")}</h2>
+            <p className="mt-1 text-xs text-[#747B89]">{t("Require your MngWell Security Password before opening or accessing documents inside sensitive folders.")}</p>
           </div>
           <Chip
             size="small"
@@ -1038,9 +1005,7 @@ export function SecuritySettingsPanel({
         <Divider sx={{ my: 2 }} />
 
         {folders.length === 0 ? (
-          <p className="py-4 text-sm text-[#747B89]">
-            No folders created yet. Create a folder in Documents &amp; Folders to manage its protection here.
-          </p>
+          <p className="py-4 text-sm text-[#747B89]">{t("No folders created yet. Create a folder in Documents & Folders to manage its protection here.")}</p>
         ) : (
           <div className="flex flex-col gap-3">
             {folders.map((folder) => {
@@ -1091,7 +1056,7 @@ export function SecuritySettingsPanel({
                         ) : (
                           <Chip
                             size="small"
-                            label="Standard"
+                            label={t("Standard")}
                             sx={{
                               height: 22,
                               fontSize: "0.7rem",
@@ -1158,9 +1123,7 @@ export function SecuritySettingsPanel({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <History className="h-4 w-4 text-[#1557E8]" />
-              <h2 className="text-base font-bold text-[#071A42]">
-                Security &amp; Access Logs
-              </h2>
+              <h2 className="text-base font-bold text-[#071A42]">{t("Security & Access Logs")}</h2>
             </div>
             <Button
               size="small"
@@ -1168,15 +1131,11 @@ export function SecuritySettingsPanel({
               onClick={loadLogs}
               disabled={logsLoading || !authUser}
               sx={{ textTransform: "none", fontWeight: 600 }}
-            >
-              Refresh
-            </Button>
+            >{t("Refresh")}</Button>
           </div>
           <div className="mt-4 flex max-h-72 flex-col gap-2.5 overflow-y-auto pr-1">
             {logs.length === 0 ? (
-              <p className="py-6 text-center text-xs text-[#747B89]">
-                No security or access events recorded yet.
-              </p>
+              <p className="py-6 text-center text-xs text-[#747B89]">{t("No security or access events recorded yet.")}</p>
             ) : (
               logs.map((entry) => (
                 <div
@@ -1190,7 +1149,7 @@ export function SecuritySettingsPanel({
                       </span>
                       <Chip
                         size="small"
-                        label={entry.status}
+                        label={t(entry.status)}
                         sx={{
                           height: 20,
                           fontSize: "0.65rem",
@@ -1215,7 +1174,7 @@ export function SecuritySettingsPanel({
                     )}
                   </div>
                   <span className="shrink-0 text-[11px] text-[#747B89] tabular-nums">
-                    {new Date(entry.createdAt).toLocaleString("en-IN", {
+                    {new Date(entry.createdAt).toLocaleString(uiLocale, {
                       dateStyle: "short",
                       timeStyle: "short",
                     })}
@@ -1230,12 +1189,8 @@ export function SecuritySettingsPanel({
           elevation={0}
           sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 3, backgroundColor: "#FFFFFF" }}
         >
-          <h2 className="text-base font-bold text-[#071A42]">
-            Data &amp; Privacy Controls
-          </h2>
-          <p className="mt-1 text-xs leading-relaxed text-[#747B89]">
-            Documents in locked protected folders stay excluded from exports and AI access until unlocked. Terms {TERMS_INFO.version} ({TERMS_INFO.effectiveDate}).
-          </p>
+          <h2 className="text-base font-bold text-[#071A42]">{t("Data & Privacy Controls")}</h2>
+          <p className="mt-1 text-xs leading-relaxed text-[#747B89]">{t("Documents in locked protected folders stay excluded from exports and AI access until unlocked. Terms")}{TERMS_INFO.version}{t("(")}{TERMS_INFO.effectiveDate}{t(").")}</p>
           <div className="mt-5 flex flex-col gap-2.5">
             <Button
               fullWidth
@@ -1248,9 +1203,7 @@ export function SecuritySettingsPanel({
                 borderColor: "#E7EAF0",
                 color: "#071A42",
               }}
-            >
-              Export Accessible Records (JSON)
-            </Button>
+            >{t("Export Accessible Records (JSON)")}</Button>
           </div>
         </Paper>
       </div>
@@ -1263,17 +1216,13 @@ export function SecuritySettingsPanel({
         maxWidth="xs"
         fullWidth
       >
-        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
-          Regenerate Backup Recovery Key
-        </DialogTitle>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>{t("Regenerate Backup Recovery Key")}</DialogTitle>
         <form onSubmit={handleRegenerateRecoveryKey}>
           <DialogContent sx={{ display: "grid", gap: 2 }}>
-            <p className="text-xs text-[#747B89]">
-              Verify your current Security Password to generate a new recovery key. Your previous recovery key will stop working immediately.
-            </p>
+            <p className="text-xs text-[#747B89]">{t("Verify your current Security Password to generate a new recovery key. Your previous recovery key will stop working immediately.")}</p>
             <TextField
               autoFocus
-              label="Current Security Password"
+              label={t("Current Security Password")}
               type="password"
               size="small"
               fullWidth
@@ -1281,7 +1230,7 @@ export function SecuritySettingsPanel({
               value={regenPw}
               onChange={(e) => setRegenPw(e.target.value)}
             />
-            {regenError && <Alert severity="error">{regenError}</Alert>}
+            {regenError && <Alert severity="error">{t(regenError)}</Alert>}
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button
@@ -1289,9 +1238,7 @@ export function SecuritySettingsPanel({
               onClick={() => setRegenOpen(false)}
               disabled={regenLoading}
               sx={{ textTransform: "none" }}
-            >
-              Cancel
-            </Button>
+            >{t("Cancel")}</Button>
             <Button
               type="submit"
               variant="contained"

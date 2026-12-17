@@ -55,55 +55,213 @@ export const REMINDER_DAY_OPTIONS = [
 
 export const INDIA_RENEWAL_GUIDES = [
   {
-    id: "passport",
-    title: "Indian Passport Renewal",
-    authority: "Passport Seva, Ministry of External Affairs",
-    officialUrl: "https://www.passportindia.gov.in/",
-    lastUpdated: "10 Dec 2026",
-    steps: [
-      "Check your current passport expiry date and whether you need a normal or Tatkaal renewal.",
-      "Keep your current address proof and old passport ready for verification.",
-      "Submit the online renewal form on the official Passport Seva portal and book a PSK appointment.",
-      "Carry original documents to your appointment, then upload the new passport copy in MngWell.",
-    ],
-  },
-  {
     id: "driving-licence",
     title: "Driving Licence Renewal (India)",
     authority: "Parivahan Sewa, Ministry of Road Transport & Highways",
     officialUrl: "https://parivahan.gov.in/",
-    lastUpdated: "10 Dec 2026",
+    jurisdiction: "India (Central MoRTH / State RTO rules apply)",
+    lastUpdated: "10 December 2026",
+    governmentSteps: [
+      {
+        text: "Confirm your licence expiry date, licence class (non-transport vs transport), and state RTO rules on Parivahan Sewa.",
+        mandatory: true,
+      },
+      {
+        text: "Complete Form 2 (Application for Renewal of Driving Licence) online under Sarathi Parivahan.",
+        mandatory: true,
+      },
+      {
+        text: "Attach Form 1 (fitness self-declaration) or Form 1A (medical certificate) based on applicant age and licence class.",
+        mandatory: true,
+        condition: "Form 1A applies if aged 40+ or renewing transport classes; Form 1 applies otherwise.",
+      },
+      {
+        text: "Pay the prescribed renewal fee (plus late renewal fee if past the grace window).",
+        mandatory: true,
+      },
+      {
+        text: "Attend an RTO slot for biometric verification or a competence re-test if required.",
+        mandatory: false,
+        condition: "Applies if contactless eKYC is unavailable or expiry exceeds statutory grace limits.",
+      },
+    ],
+    conditionalRequirements: [
+      "Form 1A medical certification applies to applicants aged 40+ or transport classes, not everyone.",
+      "Timing & late conditions: Generally renewable up to 1 year before/after expiry; prolonged expiry can require a driving re-test and state late fees.",
+    ],
+    mngwellActions: [
+      "Upload the renewed Driving Licence to your MngWell vault.",
+      "Verify the new expiry date so reminders update accurately.",
+      "Archive the previous expired Driving Licence copy.",
+    ],
     steps: [
-      "Check your licence expiry date and state RTO rules on Parivahan Sewa.",
-      "Prepare Form 1A (medical certificate) if required for your age or licence class.",
-      "Apply online under Driving Licence Services, pay the state fee, and book an RTO slot if needed.",
-      "Once your renewed licence arrives, upload the new copy in MngWell and archive the old one.",
+      "Confirm your licence expiry date, licence class, and state RTO rules on Parivahan Sewa.",
+      "Complete Form 2 online under Sarathi Parivahan -> Driving Licence Services.",
+      "Attach Form 1 or Form 1A (medical certificate) based on age (40+) and licence class.",
+      "Pay the prescribed fee and complete RTO verification if applicable.",
+    ],
+  },
+  {
+    id: "passport",
+    title: "Re-issue of Passport (India)",
+    authority: "Passport Seva, Ministry of External Affairs",
+    officialUrl: "https://www.passportindia.gov.in/",
+    jurisdiction: "India (Central / Ministry of External Affairs)",
+    lastUpdated: "10 December 2026",
+    governmentSteps: [
+      {
+        text: "Identify your reason for Re-issue of Passport and choose Normal or Tatkaal processing.",
+        mandatory: true,
+      },
+      {
+        text: "Submit the online Re-issue of Passport application form on Passport Seva.",
+        mandatory: true,
+      },
+      {
+        text: "Pay the prescribed Normal or Tatkaal fee online and book a PSK/POPSK appointment.",
+        mandatory: true,
+      },
+      {
+        text: "Visit the PSK/POPSK in person with your existing passport and original supporting documents for verification.",
+        mandatory: true,
+      },
+      {
+        text: "Complete police verification if required for your re-issue category.",
+        mandatory: false,
+        condition: "Varies by address change, prior verification status, and Normal vs Tatkaal category.",
+      },
+    ],
+    conditionalRequirements: [
+      "Normal vs Tatkaal: Tatkaal has higher prescribed fees, faster processing, and stricter eligibility exclusions.",
+      "Address proof is required only if present address changed or requested by Passport Seva.",
+      "Additional documents depend on reason for re-issue (expiry, lost/damaged Annexure F/FIR, or particular change).",
+    ],
+    mngwellActions: [
+      "Upload the newly issued passport copy to MngWell once delivered.",
+      "Update your passport number and expiry date for future reminders.",
+      "Archive the cancelled passport copy.",
+    ],
+    steps: [
+      "Select Normal or Tatkaal Re-issue of Passport based on urgency and eligibility.",
+      "Submit the online Re-issue application on Passport Seva and book a PSK appointment.",
+      "Bring your existing passport and reason-specific proofs for original document verification.",
     ],
   },
   {
     id: "vehicle-insurance",
-    title: "Vehicle Insurance & PUC Check",
-    authority: "IRDAI / Parivahan Vahan",
-    officialUrl: "https://vahan.parivahan.gov.in/",
-    lastUpdated: "10 Dec 2026",
+    title: "Vehicle Insurance Renewal (India)",
+    authority: "IRDAI / Your Licensed Motor Insurer",
+    officialUrl: "https://irdai.gov.in/",
+    jurisdiction: "India (IRDAI regulations / Insurer-specific procedures)",
+    lastUpdated: "10 December 2026",
+    governmentSteps: [
+      {
+        text: "Review existing policy coverage (Third-Party vs Comprehensive, IDV, and add-ons).",
+        mandatory: true,
+      },
+      {
+        text: "Check your No-Claim Bonus (NCB) eligibility from prior policy claim history.",
+        mandatory: true,
+      },
+      {
+        text: "Compare renewal options across IRDAI-licensed insurers before expiry.",
+        mandatory: false,
+      },
+      {
+        text: "Complete your insurer's KYC/renewal payment before expiry to issue the updated policy.",
+        mandatory: true,
+        condition: "Expired policies typically require vehicle pre-inspection.",
+      },
+    ],
+    conditionalRequirements: [
+      "Vehicle Insurance renewal is independent of PUC Certificate renewal.",
+      "Third-Party cover is legally mandatory; Own-Damage cover and add-ons are optional.",
+    ],
+    mngwellActions: [
+      "Save the renewed motor insurance policy PDF in MngWell.",
+      "Update the policy number and expiry date to keep reminders accurate.",
+      "Archive the expired policy copy.",
+    ],
     steps: [
-      "Review your current policy number, coverage type, and any No-Claim Bonus (NCB) eligibility.",
-      "Ensure your Pollution Under Control (PUC) certificate is valid before renewal.",
-      "Renew through your insurer before the expiry date to avoid policy lapse or vehicle inspection.",
-      "Save the new policy PDF in MngWell so your next reminder schedule updates automatically.",
+      "Review your existing coverage (Third-Party vs Comprehensive, IDV, add-ons).",
+      "Check No-Claim Bonus (NCB) eligibility and compare renewal options.",
+      "Complete your insurer's renewal process before expiry (inspection applies if lapsed).",
+    ],
+  },
+  {
+    id: "puc-renewal",
+    title: "PUC Certificate Renewal (India)",
+    authority: "Parivahan Vahan / State Transport Department Authorised PUC Centres",
+    officialUrl: "https://vahan.parivahan.gov.in/",
+    jurisdiction: "India (Central MoRTH / State Transport norms apply)",
+    lastUpdated: "10 December 2026",
+    governmentSteps: [
+      {
+        text: "Check your current PUC certificate expiry date.",
+        mandatory: true,
+      },
+      {
+        text: "Confirm applicable validity based on your vehicle category and emission standard (e.g., BS-IV vs BS-VI).",
+        mandatory: true,
+      },
+      {
+        text: "Visit a government-authorised PUC testing centre with your vehicle and RC.",
+        mandatory: true,
+      },
+      {
+        text: "Complete the emissions test, pay the state testing fee, and obtain the updated PUC certificate.",
+        mandatory: true,
+      },
+    ],
+    conditionalRequirements: [
+      "PUC renewal is an independent physical emissions test separate from Vehicle Insurance.",
+      "Validity duration and fees vary by vehicle category, fuel type, emission norm, and state.",
+    ],
+    mngwellActions: [
+      "Upload or enter the updated PUC certificate in MngWell.",
+      "Update your PUC expiry reminder.",
+      "Archive the expired PUC certificate.",
+    ],
+    steps: [
+      "Check your existing PUC expiry date and vehicle emission standard validity.",
+      "Visit an authorised PUC testing centre and complete the emissions test.",
+      "Obtain the printed/Vahan-synced updated PUC certificate.",
     ],
   },
   {
     id: "aadhaar-update",
-    title: "Aadhaar Address / Document Update",
+    title: "Aadhaar Address / Detail Update (India)",
     authority: "UIDAI (Unique Identification Authority of India)",
     officialUrl: "https://myaadhaar.uidai.gov.in/",
-    lastUpdated: "10 Dec 2026",
+    jurisdiction: "India (Central / UIDAI)",
+    lastUpdated: "10 December 2026",
+    governmentSteps: [
+      {
+        text: "Confirm which detail needs updating (address/document refresh vs name, DOB, mobile, or biometrics).",
+        mandatory: true,
+      },
+      {
+        text: "Use myAadhaar OTP portal for eligible online address updates or book an Aadhaar Seva Kendra slot for biometric/name/DOB changes.",
+        mandatory: true,
+      },
+      {
+        text: "Submit valid Proof of Identity / Proof of Address from UIDAI's official accepted list and download updated e-Aadhaar.",
+        mandatory: true,
+      },
+    ],
+    conditionalRequirements: [
+      "Online updates require a registered Aadhaar-linked mobile number for OTP.",
+      "Update count limits apply for Name, Gender, and Date of Birth under UIDAI policy.",
+    ],
+    mngwellActions: [
+      "Upload the updated e-Aadhaar PDF in MngWell.",
+      "Verify extracted details to clear cross-document mismatch flags.",
+      "Archive the previous Aadhaar copy.",
+    ],
     steps: [
-      "Check that your name spelling and address match your passport and driving licence.",
-      "Keep a valid supporting proof of identity and proof of address ready.",
-      "Sign in to myAadhaar with OTP or visit an Aadhaar Seva Kendra to update details.",
-      "Download the updated e-Aadhaar and verify details in MngWell to clear any mismatch flags.",
+      "Confirm which detail requires updating and gather UIDAI-approved proofs.",
+      "Use myAadhaar OTP online (address) or visit an Aadhaar Seva Kendra.",
+      "Download the updated e-Aadhaar once approved.",
     ],
   },
 ];

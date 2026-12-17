@@ -15,6 +15,8 @@ import {
   setAiSecuritySession,
   setFolderUnlockSession,
 } from "@/lib/api";
+import { buildUnauthenticatedAssistantReply } from "@/lib/assistantPreview";
+import { useLanguage } from "@/lib/i18n";
 import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
 import Chip from "@mui/material/Chip";
@@ -48,6 +50,7 @@ import {
   Compass,
   CreditCard,
   Search,
+  Languages,
   Plus,
   Menu,
   X,
@@ -96,6 +99,7 @@ import {
   DOCUMENT_TYPES,
   DOC_TYPE_FIELDS,
   calculateAgeFromDob,
+  separateCareOfFromAddress,
 } from "@/lib/documentOcr";
 import { AiOcrScanExperience } from "@/components/dashboard/AiOcrScanExperience";
 import { DocumentRelationshipGraph } from "@/components/dashboard/DocumentRelationshipGraph";
@@ -236,16 +240,16 @@ function getExpiryGroup(expiryDate) {
   return "up-to-date";
 }
 
-function getDaysLeftLabel(expiryDate) {
-  if (!expiryDate) return "No expiry date";
+function getDaysLeftLabel(expiryDate, t = (value) => value) {
+  if (!expiryDate) return t("No expiry date");
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const exp = new Date(expiryDate);
   exp.setHours(0, 0, 0, 0);
   const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
-  if (diffDays < 0) return `Expired ${Math.abs(diffDays)}d ago`;
-  if (diffDays === 0) return "Expires today";
-  return `${diffDays}d left`;
+  if (diffDays < 0) return `${t("Expired")} ${Math.abs(diffDays)} ${t("days ago")}`;
+  if (diffDays === 0) return t("Expires today");
+  return `${diffDays} ${t("days left")}`;
 }
 
 function formatSessionCountdown(totalSeconds) {
@@ -298,6 +302,8 @@ function loadRazorpayCheckout() {
 
 export function MngWellDashboard() {
   const router = useRouter();
+  const { language, setLanguage, t } = useLanguage();
+  const uiLocale = language === "hi" ? "hi-IN" : language === "mr" ? "mr-IN" : "en-IN";
   const [activeTab, setActiveTab] = useState("dashboard");
   const [pageInfoAnchor, setPageInfoAnchor] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -445,6 +451,7 @@ export function MngWellDashboard() {
     return Math.max(0, Math.ceil((Date.parse(s.expiresAt) - Date.now()) / 1000));
   });
   const [aiVerifyOpen, setAiVerifyOpen] = useState(false);
+  const [aiVerifyReason, setAiVerifyReason] = useState("");
   const [aiVerifyPassword, setAiVerifyPassword] = useState("");
   const [aiVerifyError, setAiVerifyError] = useState("");
   const [aiVerifyLoading, setAiVerifyLoading] = useState(false);
@@ -564,6 +571,9 @@ export function MngWellDashboard() {
           return;
         }
         setAuthUser(me.user);
+        if (["en", "hi", "mr"].includes(me.user.preferences?.language)) {
+          setLanguage(me.user.preferences.language);
+        }
         setPlanId(me.user.planId || "free");
 
         const [foldersRes, docsRes, invRes, plansRes, guidesRes, announcementsRes, secRes] = await Promise.all([
@@ -643,7 +653,7 @@ export function MngWellDashboard() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setLanguage]);
 
   useEffect(() => () => {
     if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
@@ -672,6 +682,21 @@ export function MngWellDashboard() {
     setPlanId("free");
     setBanner(null);
     router.replace("/login");
+  };
+
+  const handleLanguageChange = async (event) => {
+    const nextLanguage = event.target.value;
+    setLanguage(nextLanguage);
+    if (!authUser) return;
+    try {
+      const result = await apiFetch("/api/auth/me/preferences", {
+        method: "PATCH",
+        body: JSON.stringify({ language: nextLanguage }),
+      });
+      if (result.user) setAuthUser(result.user);
+    } catch {
+      setBanner({ type: "error", text: t("Language could not be saved. Try again.") });
+    }
   };
 
   const currentPlan = planCatalog[planId] || PLANS_CONFIG[planId];
@@ -831,7 +856,7 @@ export function MngWellDashboard() {
     const now = new Date();
     const year = now.getFullYear();
     const month = now.getMonth();
-    const monthLabel = now.toLocaleDateString("en-IN", {
+    const monthLabel = now.toLocaleDateString(uiLocale, {
       month: "long",
       year: "numeric",
     });
@@ -852,7 +877,7 @@ export function MngWellDashboard() {
       todayDate: now.getDate(),
       expiryDays,
     };
-  }, [activeDocs]);
+  }, [activeDocs, uiLocale]);
 
   const refreshFoldersAndDocs = useCallback(async () => {
     if (!authUser) return;
@@ -1143,7 +1168,16 @@ export function MngWellDashboard() {
     setDetailDoc(doc);
     setDetailTitle(doc.title || "");
     setDetailExpiry(doc.expiryDate || "");
-    setDetailFields({ ...(doc.extractedFields || {}) });
+    const existingFields = doc.extractedFields || {};
+    const separatedAddress = separateCareOfFromAddress(
+      existingFields.address,
+      existingFields.careOf
+    );
+    setDetailFields({
+      ...existingFields,
+      careOf: separatedAddress.careOf,
+      address: separatedAddress.address,
+    });
     setDetailCustomFields((doc.extractedFields?.customFields || []).map((field, index) => ({
       id: `saved-${doc.id}-${index}`,
       name: field.name || "",
@@ -1453,6 +1487,9 @@ export function MngWellDashboard() {
         if (uploadAddressField.trim() && !uploadHiddenFields.includes("address")) {
           formData.append("address", uploadAddressField.trim());
         }
+        if (uploadExtractedFields.careOf && !uploadHiddenFields.includes("careOf")) {
+          formData.append("careOf", uploadExtractedFields.careOf.trim());
+        }
         if (uploadExtractedFields.vehicleNumber && !uploadHiddenFields.includes("vehicleNumber")) formData.append("vehicleNumber", uploadExtractedFields.vehicleNumber);
         if (uploadExtractedFields.documentNumber && !uploadHiddenFields.includes("documentNumber")) formData.append("documentNumber", uploadExtractedFields.documentNumber);
         if (uploadExtractedFields.dateOfBirth && !uploadHiddenFields.includes("dateOfBirth")) formData.append("dateOfBirth", uploadExtractedFields.dateOfBirth);
@@ -1511,6 +1548,7 @@ export function MngWellDashboard() {
       extractedConfidence: uploadExpiry && !uploadHiddenFields.includes("expiryDate") ? "Confirmed" : "Needs your check",
       extractedFields: {
         fullName: uploadHiddenFields.includes("fullName") ? undefined : uploadNameField.trim() || undefined,
+        careOf: uploadHiddenFields.includes("careOf") ? undefined : uploadExtractedFields.careOf?.trim() || undefined,
         address: uploadHiddenFields.includes("address") ? undefined : uploadAddressField.trim() || undefined,
         vehicleNumber: uploadHiddenFields.includes("vehicleNumber") ? undefined : uploadExtractedFields.vehicleNumber || undefined,
         documentNumber: uploadHiddenFields.includes("documentNumber") ? undefined : uploadExtractedFields.documentNumber || undefined,
@@ -1776,14 +1814,56 @@ export function MngWellDashboard() {
     });
   };
 
-  const executeAskAssistant = async (q) => {
+  const executeAskAssistant = async (q, { folderGrantRetry = false } = {}) => {
     setAiLoading(true);
     try {
       if (authUser) {
+        const historyPayload = chatHistory.slice(-6).flatMap((entry) => [
+          { role: "user", content: String(entry.q || "").slice(0, 600) },
+          { role: "assistant", content: String(entry.answer || "").slice(0, 1200) },
+        ]);
         const res = await apiFetch("/api/assistant/ask", {
           method: "POST",
-          body: JSON.stringify({ question: q }),
+          body: JSON.stringify({ question: q, history: historyPayload }),
         });
+
+        // Protected folders keep their independent, folder-scoped token. A
+        // valid AI session is exchanged for grants only for the folders this
+        // authorized question matched, then the original question is retried.
+        if (!folderGrantRetry && res.lockedFolders?.length) {
+          const foldersToGrant = [
+            ...new Map(
+              res.lockedFolders
+                .filter((folder) => folder?.id && folder?.grantToken)
+                .map((folder) => [String(folder.id), folder])
+            ).values(),
+          ];
+          if (foldersToGrant.length) {
+            const grants = await Promise.all(
+              foldersToGrant.map(async (folder) => {
+                const grant = await apiFetch(
+                  `/api/folders/${encodeURIComponent(folder.id)}/assistant-unlock`,
+                  {
+                    method: "POST",
+                    body: JSON.stringify({ grantToken: folder.grantToken }),
+                  }
+                );
+                return { folder, grant };
+              })
+            );
+            for (const { grant } of grants) {
+              if (grant.folderToken) {
+                setFolderUnlockSession(
+                  grant.folderId,
+                  grant.folderToken,
+                  grant.expiresAt
+                );
+              }
+            }
+            return executeAskAssistant(q, { folderGrantRetry: true });
+          }
+        }
+
         setChatHistory((prev) => [
           ...prev,
           {
@@ -1791,6 +1871,7 @@ export function MngWellDashboard() {
             q,
             answer: res.answer,
             sources: res.sources || [],
+            lockedFolders: res.lockedFolders || [],
             requiresDocumentAccess: Boolean(res.requiresDocumentAccess),
           },
         ]);
@@ -1799,50 +1880,22 @@ export function MngWellDashboard() {
 
       // Guest / preview workspace fallback
       const lower = q.toLowerCase();
-      if (activeDocs.length === 0) {
+      if (/^(hi|hello|hey|good\s+(morning|afternoon|evening))[!.,? ]*$/i.test(lower)) {
         setChatHistory((prev) => [
           ...prev,
           {
             id: `chat-${Date.now()}`,
             q,
             answer:
-              "You do not have any saved documents yet. Sign in and upload a document so MngWell AI can analyze your records securely.",
+              "Hey! Welcome back. What would you like to check today? Sign in to securely analyze your uploaded documents.",
             sources: [],
           },
         ]);
         return;
       }
-
-      const matches = activeDocs.filter(
-        (d) =>
-          lower.includes(d.docType.toLowerCase()) ||
-          lower.includes(d.title.toLowerCase()) ||
-          d.title
-            .toLowerCase()
-            .split(" ")
-            .some((word) => word.length > 3 && lower.includes(word))
-      );
-      const sources = (matches.length > 0 ? matches : activeDocs.slice(0, 2)).map((doc) => ({
-        id: doc.id,
-        title: doc.title,
-        folderId: doc.folderId,
-        page: "Page 1",
-        section: "Extracted Fields",
-      }));
-      const summaryLines = (matches.length > 0 ? matches : activeDocs.slice(0, 2)).map((doc) => {
-        const exp = doc.expiryDate
-          ? `${doc.expiryDate} (${getDaysLeftLabel(doc.expiryDate)})`
-          : "No expiry date saved";
-        return `${doc.title}: ${exp}`;
-      });
       setChatHistory((prev) => [
         ...prev,
-        {
-          id: `chat-${Date.now()}`,
-          q,
-          answer: `Preview mode summary:\n${summaryLines.join(" · ")}\n\nSign in for full AI Document Intelligence and Security Password protection.`,
-          sources,
-        },
+        buildUnauthenticatedAssistantReply(q),
       ]);
     } catch (err) {
       if (err.code === "SECURITY_VERIFICATION_REQUIRED") {
@@ -1850,6 +1903,7 @@ export function MngWellDashboard() {
         setAiUnlockedUntil(null);
         setAiRemainingSeconds(0);
         setPendingAiQuestion(q);
+        setAiVerifyReason(err.reason || "");
         setAiVerifyPassword("");
         setAiVerifyError("");
         setAiVerifyOpen(true);
@@ -1876,6 +1930,7 @@ export function MngWellDashboard() {
           q,
           answer: err.message || "Could not process your question right now.",
           sources: [],
+          isError: true,
         },
       ]);
     } finally {
@@ -2124,15 +2179,13 @@ export function MngWellDashboard() {
               />
             </span>
             <div>
-              <p className="text-sm font-bold leading-tight text-white">
-                MngWell
-              </p>
+              <p className="text-sm font-bold leading-tight text-white">{t("MngWell")}</p>
               <p className="text-[11px] text-slate-400">{currentPlan.name}</p>
             </div>
           </Link>
           <IconButton
             onClick={() => setMobileMenuOpen(false)}
-            aria-label="Close navigation"
+            aria-label={t("Close navigation")}
             sx={{ display: { lg: "none" }, color: "#94A3B8" }}
           >
             <X className="h-5 w-5" />
@@ -2140,7 +2193,7 @@ export function MngWellDashboard() {
         </div>
 
         {/* Navigation (Smooth Curved Notch Tab Style) */}
-        <nav aria-label="Workspace navigation" className="mt-9 space-y-2">
+        <nav aria-label={t("Workspace navigation")} className="mt-9 space-y-2">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -2193,7 +2246,7 @@ export function MngWellDashboard() {
                   }`}
                   strokeWidth={1.85}
                 />
-                <span className="relative z-10 flex-1">{item.label}</span>
+                <span className="relative z-10 flex-1">{t(item.label)}</span>
                 {item.id === "notifications" && websiteReminders.length > 0 && (
                   <span className="relative z-10 min-w-5 rounded-full bg-[#FDE8E7] px-1.5 py-0.5 text-center text-[10px] font-bold text-[#B42318]">
                     {websiteReminders.length}
@@ -2216,7 +2269,7 @@ export function MngWellDashboard() {
           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
         >
           <Lock className="h-4 w-4 text-[#8AB4FF]" />
-          Security &amp; Privacy Settings
+          {t("Security & Privacy Settings")}
         </button>
         {authUser ? (
           <div className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
@@ -2227,7 +2280,7 @@ export function MngWellDashboard() {
               className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#1557E8]/15 px-2.5 py-1.5 text-xs font-semibold text-[#AFC9FF] transition-colors hover:bg-[#1557E8] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8AB4FF]"
             >
               <LogOut className="h-3.5 w-3.5" />
-              Sign Out
+              {t("Sign Out")}
             </button>
           </div>
         ) : (
@@ -2235,7 +2288,7 @@ export function MngWellDashboard() {
             href="/login"
             className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#8AB4FF] transition-colors hover:bg-white/10 hover:text-white"
           >
-            Log In to Save Records
+            {t("Log In to Save Records")}
           </Link>
         )}
         <Link
@@ -2243,7 +2296,7 @@ export function MngWellDashboard() {
           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Website
+          {t("Back to Website")}
         </Link>
       </div>
     </div>
@@ -2271,18 +2324,18 @@ export function MngWellDashboard() {
         {/* Main Workspace */}
         <div ref={dashboardScrollRef} className={`flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px] ${dashboardModalOpen ? "pointer-events-none" : ""}`}>
           {/* Top Bar */}
-          <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white px-4 py-3 sm:px-6 lg:rounded-tl-[28px] lg:px-8">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+          <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white/95 px-4 py-3.5 shadow-[0_2px_12px_rgba(7,26,66,0.035)] backdrop-blur sm:px-6 lg:rounded-tl-[28px] lg:px-8">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:gap-3">
               <IconButton
                 onClick={openMobileMenu}
-                aria-label="Open menu"
+                aria-label={t("Open menu")}
                 sx={{ display: { lg: "none" }, color: "#071A42" }}
               >
                 <Menu className="h-5 w-5" />
               </IconButton>
 
               <div
-                className="relative w-full max-w-md"
+                className="relative min-w-[160px] w-full max-w-md flex-1"
                 onBlur={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget)) {
                     setSearchFocused(false);
@@ -2305,8 +2358,8 @@ export function MngWellDashboard() {
                     setSearchQuery(e.target.value);
                     setSearchActiveIndex(-1);
                   }}
-                  placeholder="Search papers, folders, or policy numbers..."
-                  aria-label="Search documents"
+                  placeholder={t("Search papers, folders, or policy numbers...")}
+                  aria-label={t("Search documents")}
                   className="h-10 w-full rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] pl-10 pr-4 text-sm text-[#071A42] placeholder:text-[#747B89] focus:border-[#1557E8] focus:bg-white focus:outline-none"
                 />
                 <AnimatePresence>
@@ -2369,7 +2422,7 @@ export function MngWellDashboard() {
                               color: "#536078",
                             }}
                           >
-                            Suggested results
+                            {t("Suggested results")}
                           </Typography>
                           {dashboardSearchSuggestions.length > 0 && (
                             <Typography
@@ -2379,8 +2432,7 @@ export function MngWellDashboard() {
                                 fontVariantNumeric: "tabular-nums",
                               }}
                             >
-                              {dashboardSearchSuggestions.length} found
-                            </Typography>
+                              {dashboardSearchSuggestions.length}{t("found")}</Typography>
                           )}
                         </Box>
 
@@ -2513,10 +2565,7 @@ export function MngWellDashboard() {
                           </List>
                         ) : (
                           <Box sx={{ px: 2, py: 2.25 }}>
-                            <Typography sx={{ fontSize: "0.875rem", color: "#536078" }}>
-                              No matching papers or folders. Press Enter to search all
-                              documents
-                            </Typography>
+                            <Typography sx={{ fontSize: "0.875rem", color: "#536078" }}>{t("No matching papers or folders. Press Enter to search all\n                              documents")}</Typography>
                           </Box>
                         )}
 
@@ -2550,9 +2599,7 @@ export function MngWellDashboard() {
                                 fontWeight: 500,
                                 color: "#1557E8",
                               }}
-                            >
-                              Search all documents for &ldquo;{searchQuery.trim()}&rdquo;
-                            </Typography>
+                            >{t("Search all documents for “")}{searchQuery.trim()}{t("”")}</Typography>
                           </Box>
                           <Box
                             component="kbd"
@@ -2569,9 +2616,7 @@ export function MngWellDashboard() {
                               py: "2px",
                               lineHeight: 1.2,
                             }}
-                          >
-                            Enter
-                          </Box>
+                          >{t("Enter")}</Box>
                         </ListItemButton>
                       </Paper>
                     </motion.div>
@@ -2581,10 +2626,10 @@ export function MngWellDashboard() {
             </div>
 
             <div className="flex items-center gap-2.5">
-              <Tooltip title="How this page works" arrow>
+              <Tooltip title={t("How this page works")} arrow>
                 <Button
                   size="small"
-                  aria-label="About this page"
+                  aria-label={t("About this page")}
                   onClick={(event) => setPageInfoAnchor(event.currentTarget)}
                   sx={{
                     minWidth: { xs: 38, sm: "auto" },
@@ -2614,7 +2659,7 @@ export function MngWellDashboard() {
                   }}
                 >
                   <Info className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                  <span className="hidden sm:inline">Guide</span>
+                  <span className="hidden sm:inline">{t("Guide")}</span>
                 </Button>
               </Tooltip>
               <Popover
@@ -2680,12 +2725,12 @@ export function MngWellDashboard() {
                               color: "#071A42",
                             }}
                           >
-                            {info.title}
+                            {t(info.title)}
                           </Typography>
                         </Box>
                         <IconButton
                           size="small"
-                          aria-label="Close page info"
+                          aria-label={t("Close page info")}
                           onClick={() => setPageInfoAnchor(null)}
                           sx={{ color: "#747B89", p: 0.5, borderRadius: "8px" }}
                         >
@@ -2700,7 +2745,7 @@ export function MngWellDashboard() {
                             color: "#536078",
                           }}
                         >
-                          {info.summary}
+                          {t(info.summary)}
                         </Typography>
                         {info.tips?.length > 0 && (
                           <Box
@@ -2741,7 +2786,7 @@ export function MngWellDashboard() {
                                     flexShrink: 0,
                                   }}
                                 />
-                                <span>{tip}</span>
+                                <span>{t(tip)}</span>
                               </Box>
                             ))}
                           </Box>
@@ -2787,10 +2832,18 @@ export function MngWellDashboard() {
                 }}
               >
                 <span className="tabular-nums">
-                  {websiteReminders.length} Alerts
-                </span>
+                  {websiteReminders.length} {t("Alerts")}</span>
               </Button>
 
+              <label className="flex h-10 items-center gap-2 rounded-xl border border-[#DCE4F2] bg-[#F8FAFE] px-3 text-sm font-semibold text-[#071A42] shadow-sm transition-colors hover:border-[#9BB7F5] focus-within:border-[#1557E8] focus-within:ring-2 focus-within:ring-[#1557E8]/15">
+                <Languages className="h-4 w-4 shrink-0 text-[#1557E8]" aria-hidden="true" />
+                <span className="sr-only">{t("Choose language")}</span>
+                <select aria-label={t("Choose language")} value={language} onChange={handleLanguageChange} className="max-w-[130px] cursor-pointer bg-transparent py-1 outline-none">
+                  <option value="en">{t("English")}</option>
+                  <option value="hi">{t("Hindi")}</option>
+                  <option value="mr">{t("Marathi")}</option>
+                </select>
+              </label>
               {activeTab !== "documents" && <Button
                 variant="contained"
                 size="small"
@@ -2808,13 +2861,13 @@ export function MngWellDashboard() {
                   "&:hover": { backgroundColor: "#071A42" },
                 }}
               >
-                Upload Paper
+                {t("Upload Paper")}
               </Button>}
             </div>
           </header>
 
           {/* Content Container */}
-          <main className={`mx-auto w-full ${activeTab === "documents" ? "max-w-none" : "max-w-6xl"} flex-1 space-y-8 px-5 py-7 sm:px-8 lg:px-10 lg:py-8`}>
+          <main className={`mx-auto w-full ${activeTab === "documents" ? "max-w-none" : "max-w-7xl"} flex-1 space-y-9 px-4 py-6 sm:px-6 sm:py-7 lg:px-10 lg:py-9`}>
             {/* Session / Action Banner */}
             {banner && (
               <Alert
@@ -2823,7 +2876,7 @@ export function MngWellDashboard() {
                 sx={{ borderRadius: 2.5 }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span>{banner.text}</span>
+                  <span>{t(banner.text)}</span>
                   {banner.actionLabel && (
                     <Button
                       size="small"
@@ -2839,7 +2892,7 @@ export function MngWellDashboard() {
                         "&:hover": { backgroundColor: "#0E45C4" },
                       }}
                     >
-                      {banner.actionLabel}
+                      {t(banner.actionLabel)}
                     </Button>
                   )}
                 </div>
@@ -2856,11 +2909,11 @@ export function MngWellDashboard() {
                   <div className="lg:col-span-5">
                     <h1 className="text-2xl font-bold tracking-[-0.025em] text-[#071A42] sm:text-3xl">
                       {authUser
-                        ? `Hi, ${authUser.name}!`
-                        : "Welcome to MngWell"}
+                        ? `${t("Hello")}, ${authUser.name}!`
+                        : t("Welcome to MngWell")}
                     </h1>
                     <p className="mt-2 text-sm leading-relaxed text-[#747B89]">
-                      Your papers, due dates, and reminders in one calm place.
+                      {t("Your papers, due dates, and reminders in one calm place.")}
                     </p>
 
                     {activeDocs.length === 0 && (
@@ -2879,7 +2932,7 @@ export function MngWellDashboard() {
                             "&:hover": { backgroundColor: "#071A42" },
                           }}
                         >
-                          Upload First Paper
+                          {t("Upload First Paper")}
                         </Button>
                         <Button
                           variant="outlined"
@@ -2894,7 +2947,7 @@ export function MngWellDashboard() {
                             borderRadius: 2,
                           }}
                         >
-                          Try sample records
+                          {t("Try sample records")}
                         </Button>
                       </div>
                     )}
@@ -2905,17 +2958,17 @@ export function MngWellDashboard() {
                     {[
                       {
                         icon: UploadCloud,
-                        title: "Upload Paper",
+                        title: t("Upload Paper"),
                         action: handleOpenUpload,
                       },
                       {
                         icon: FolderOpen,
-                        title: "My Folders",
+                        title: t("My Folders"),
                         action: () => setActiveTab("documents"),
                       },
                       {
                         icon: Sparkles,
-                        title: "Ask Helper",
+                        title: t("Ask Helper"),
                         action: () => setActiveTab("assistant"),
                       },
                     ].map((card) => {
@@ -2950,7 +3003,7 @@ export function MngWellDashboard() {
                             <Icon className="h-4 w-4 sm:h-5 sm:w-5" strokeWidth={1.75} />
                           </span>
                           <p className="mt-2 text-xs font-semibold leading-tight text-[#071A42] sm:mt-3 sm:text-sm">
-                            {card.title}
+                            {t(card.title)}
                           </p>
                         </Paper>
                       );
@@ -2974,7 +3027,7 @@ export function MngWellDashboard() {
                     >
                       <div className="flex items-center justify-between">
                         <h2 className="text-base font-bold text-[#071A42]">
-                          Needs Attention
+                          {t("Needs Attention")}
                         </h2>
                         <Button
                           size="small"
@@ -2986,7 +3039,7 @@ export function MngWellDashboard() {
                             color: "#1557E8",
                           }}
                         >
-                          See all
+                          {t("See all")}
                         </Button>
                       </div>
 
@@ -2996,11 +3049,9 @@ export function MngWellDashboard() {
                         unconfirmedDocs.length === 0 ? (
                           <div className="rounded-xl border border-dashed border-[#E7EAF0] bg-[#F8F9FC] p-5 text-center">
                             <CheckCircle2 className="mx-auto h-6 w-6 text-[#1557E8]" />
-                            <p className="mt-2 text-xs font-semibold text-[#071A42]">
-                              You&apos;re all caught up
-                            </p>
+                            <p className="mt-2 text-xs font-semibold text-[#071A42]">{t("You're all caught up")}</p>
                             <p className="mt-1 text-xs text-[#747B89]">
-                              Upcoming due dates and checks will appear here.
+                              {t("Upcoming due dates and checks will appear here.")}
                             </p>
                           </div>
                         ) : (
@@ -3014,12 +3065,9 @@ export function MngWellDashboard() {
                                   <p className="truncate text-xs font-bold text-[#071A42]">
                                     {doc.title}
                                   </p>
-                                  <span className="text-[11px] font-semibold text-[#1557E8]">
-                                    Check date
-                                  </span>
+                                  <span className="text-[11px] font-semibold text-[#1557E8]">{t("Check date")}</span>
                                 </div>
-                                <p className="mt-1 text-xs text-[#747B89]">
-                                  Extracted: {doc.expiryDate || "Not set"}
+                                <p className="mt-1 text-xs text-[#747B89]">{t("Extracted:")} {doc.expiryDate || "Not set"}
                                 </p>
                                 <Button
                                   size="small"
@@ -3035,9 +3083,7 @@ export function MngWellDashboard() {
                                     borderRadius: 1.5,
                                     "&:hover": { backgroundColor: "#071A42" },
                                   }}
-                                >
-                                  Confirm Date
-                                </Button>
+                                >{t("Confirm Date")}</Button>
                               </div>
                             ))}
 
@@ -3072,7 +3118,7 @@ export function MngWellDashboard() {
                                           : "text-[#1557E8]"
                                       }`}
                                     >
-                                      {getDaysLeftLabel(doc.expiryDate)}
+                                      {getDaysLeftLabel(doc.expiryDate, t)}
                                     </span>
                                   </button>
                                 );
@@ -3086,8 +3132,7 @@ export function MngWellDashboard() {
                               >
                                 <span className="flex items-center gap-2">
                                   <AlertTriangle className="h-4 w-4 text-amber-700" />
-                                  {mismatches.length} detail mismatch to review
-                                </span>
+                                  {mismatches.length} {t("detail mismatch to review")}</span>
                                 <ChevronRight className="h-4 w-4" />
                               </button>
                             )}
@@ -3120,9 +3165,7 @@ export function MngWellDashboard() {
                           type="button"
                           onClick={() => setActiveTab("renewal")}
                           className="text-xs font-semibold text-[#1557E8] hover:underline"
-                        >
-                          Renewal Help
-                        </button>
+                        >{t("Renewal Help")}</button>
                       </div>
 
                       {/* Mini Month Grid */}
@@ -3177,21 +3220,15 @@ export function MngWellDashboard() {
                         <span className="text-[#747B89]">
                           <strong className="text-[#071A42] tabular-nums">
                             {dueSoonDocs.length}
-                          </strong>{" "}
-                          due soon
-                        </span>
+                          </strong>{" "}{t("due soon")}</span>
                         <span className="text-[#747B89]">
                           <strong className="text-[#071A42] tabular-nums">
                             {upToDateDocs.length}
-                          </strong>{" "}
-                          up to date
-                        </span>
+                          </strong>{" "}{t("up to date")}</span>
                         <span className="text-[#747B89]">
                           <strong className="text-[#071A42] tabular-nums">
                             {expiredDocs.length}
-                          </strong>{" "}
-                          expired
-                        </span>
+                          </strong>{" "}{t("expired")}</span>
                       </div>
                     </Paper>
                   </div>
@@ -3207,24 +3244,22 @@ export function MngWellDashboard() {
                         p: 3,
                       }}
                     >
-                      <h2 className="text-base font-bold text-[#071A42]">
-                        Your Space
-                      </h2>
+                      <h2 className="text-base font-bold text-[#071A42]">{t("Your Space")}</h2>
                       <div className="mt-4 space-y-3 text-xs">
                         <div className="flex items-center justify-between">
-                          <span className="text-[#747B89]">Folders</span>
+                          <span className="text-[#747B89]">{t("Folders")}</span>
                           <span className="font-bold text-[#071A42] tabular-nums">
                             {folders.length}
                           </span>
                         </div>
                         <div className="flex items-center justify-between">
-                          <span className="text-[#747B89]">Saved papers</span>
+                          <span className="text-[#747B89]">{t("Saved papers")}</span>
                           <span className="font-bold text-[#071A42] tabular-nums">
                             {activeDocs.length}
                           </span>
                         </div>
                         <div className="flex items-center justify-between">
-                          <span className="text-[#747B89]">Plan</span>
+                          <span className="text-[#747B89]">{t("Plan")}</span>
                           <span className="font-semibold text-[#1557E8]">
                             {currentPlan.name}
                           </span>
@@ -3241,12 +3276,8 @@ export function MngWellDashboard() {
                         p: 3,
                       }}
                     >
-                      <h2 className="text-lg font-bold text-white">
-                        Go Premium
-                      </h2>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                        Unlock family group folders and WhatsApp reminders.
-                      </p>
+                      <h2 className="text-lg font-bold text-white">{t("Go Premium")}</h2>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{t("Unlock family group folders and WhatsApp reminders.")}</p>
                       <Button
                         fullWidth
                         variant="contained"
@@ -3262,9 +3293,7 @@ export function MngWellDashboard() {
                           borderRadius: 2,
                           "&:hover": { backgroundColor: "#2868F5" },
                         }}
-                      >
-                        See Plans
-                      </Button>
+                      >{t("See Plans")}</Button>
                     </Paper>
                   </div>
                 </div>
@@ -3278,13 +3307,8 @@ export function MngWellDashboard() {
               <div className="space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <h1 className="text-2xl font-bold text-[#071A42]">
-                      Documents &amp; Folders
-                    </h1>
-                    <p className="text-sm text-[#747B89]">
-                      Organize your records into folders, confirm AI-extracted
-                      dates, and review any mismatches.
-                    </p>
+                    <h1 className="text-2xl font-bold text-[#071A42]">{t("Documents & Folders")}</h1>
+                    <p className="text-sm text-[#747B89]">{t("Organize your records into folders, confirm AI-extracted\n                      dates, and review any mismatches.")}</p>
                   </div>
                   <div className="flex items-center gap-2.5">
                     {selectedFolderId === "all" && <Button
@@ -3310,9 +3334,7 @@ export function MngWellDashboard() {
                         fontWeight: 600,
                         borderRadius: 2,
                       }}
-                    >
-                      New Folder
-                    </Button>}
+                    >{t("New Folder")}</Button>}
                   </div>
                 </div>
 
@@ -3321,7 +3343,7 @@ export function MngWellDashboard() {
                     <>
                       <section className="space-y-4">
                         <div className="flex flex-wrap items-end justify-between gap-2">
-                          <div><h2 className="text-lg font-bold text-[#071A42]">Your folders</h2><p className="text-sm text-[#747B89]">Open a folder to view and add its documents.</p></div>
+                          <div><h2 className="text-lg font-bold text-[#071A42]">{t("Your folders")}</h2><p className="text-sm text-[#747B89]">{t("Open a folder to view and add its documents.")}</p></div>
                           <p className="text-xs font-medium text-[#747B89]">{currentPlan.folderCountLimit == null ? `${folders.length} folders` : `${folders.length} of ${currentPlan.folderCountLimit} folders`}</p>
                         </div>
                         <div className="flex flex-wrap items-start gap-4">
@@ -3361,7 +3383,7 @@ export function MngWellDashboard() {
                                   </IconButton>
                                 </Tooltip>
                                 {isProtected && isUnlocked && (
-                                  <Tooltip title="Lock folder now" arrow>
+                                  <Tooltip title={t("Lock folder now")} arrow>
                                     <IconButton
                                       aria-label={`Lock ${folder.name}`}
                                       onClick={() => handleLockProtectedFolder(folder.id)}
@@ -3372,17 +3394,17 @@ export function MngWellDashboard() {
                                     </IconButton>
                                   </Tooltip>
                                 )}
-                                <IconButton aria-label={`Rename ${folder.name}`} title="Rename folder" onClick={() => openRenameFolder(folder)} size="small"><Pencil className="h-4 w-4" /></IconButton>
+                                <IconButton aria-label={`Rename ${folder.name}`} title={t("Rename folder")} onClick={() => openRenameFolder(folder)} size="small"><Pencil className="h-4 w-4" /></IconButton>
                                 <IconButton aria-label={`Remove ${folder.name}`} onClick={() => setDeleteFolderTarget(folder)} size="small"><Trash2 className="h-4 w-4" /></IconButton>
                               </div>
                             </Paper>;
                           })}
                         </div>
-                        {folders.length === 0 && <Paper elevation={0} sx={{ border: "1px dashed #D6E0F5", borderRadius: 3, p: 4, textAlign: "center", backgroundColor: "#FFFFFF" }}><FolderOpen className="mx-auto h-9 w-9 text-[#1557E8]" /><p className="mt-3 font-semibold text-[#071A42]">No folders yet</p><p className="mt-1 text-sm text-[#747B89]">Create your first folder to start organizing documents.</p></Paper>}
+                        {folders.length === 0 && <Paper elevation={0} sx={{ border: "1px dashed #D6E0F5", borderRadius: 3, p: 4, textAlign: "center", backgroundColor: "#FFFFFF" }}><FolderOpen className="mx-auto h-9 w-9 text-[#1557E8]" /><p className="mt-3 font-semibold text-[#071A42]">{t("No folders yet")}</p><p className="mt-1 text-sm text-[#747B89]">{t("Create your first folder to start organizing documents.")}</p></Paper>}
                       </section>
                       <div className={`grid grid-cols-1 items-start gap-4 ${mismatches.length > 0 ? "lg:grid-cols-2" : "lg:grid-cols-1"}`}>
                       <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 3, backgroundColor: "#FFFFFF" }}>
-                        <h2 className="mb-4 text-sm font-bold text-[#071A42]">Your document summary</h2>
+                        <h2 className="mb-4 text-sm font-bold text-[#071A42]">{t("Your document summary")}</h2>
                         <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${mismatches.length === 0 ? "xl:grid-cols-4" : ""}`}>
                           {[{ label: "Total documents", value: documents.length, icon: FileText }, { label: "Expired", value: activeDocs.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: activeDocs.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: archivedDocs.length, icon: RefreshCw }].map((stat) => <div key={stat.label} className="flex min-w-0 items-center justify-between gap-4 rounded-2xl border border-[#E7EAF0] bg-[#FBFCFE] px-4 py-3.5">
                             <div className="min-w-0"><p className="truncate text-sm font-medium text-[#747B89]">{stat.label}</p><p className="mt-1 text-2xl font-bold leading-none text-[#071A42] tabular-nums">{stat.value}</p></div>
@@ -3392,8 +3414,8 @@ export function MngWellDashboard() {
                       </Paper>
                       {mismatches.length > 0 && <Paper elevation={0} sx={{ border: "1px solid #FDE68A", borderRadius: 3, backgroundColor: "#FFFBEB", p: 2.5 }}>
                         <div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" /><div className="min-w-0 flex-1 space-y-3">
-                          <div><h2 className="text-sm font-bold text-[#071A42]">Possible detail mismatches found across your files</h2><p className="mt-1 text-xs text-[#747B89]">Check these values against the source documents. MngWell never changes them automatically.</p></div>
-                          <div className="space-y-3">{mismatches.map((m) => { const expanded = Boolean(expandedMismatches[m.id]); const entries = expanded ? m.entries : m.entries.slice(0, 2); return <div key={m.id} className="rounded-xl border border-amber-200 bg-white p-3"><p className="text-xs font-bold text-[#071A42]">{m.field} differs</p><ul className="mt-2 space-y-2 text-xs">{entries.map((entry) => <li key={entry.docId} className="flex flex-col gap-0.5 border-t border-[#F1F3F7] pt-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"><button type="button" onClick={() => { setHighlightedDocId(entry.docId); const sourceDoc = documents.find((doc) => doc.id === entry.docId); if (sourceDoc) setSelectedFolderId(sourceDoc.folderId); }} className="text-left font-semibold text-[#1557E8] hover:underline">{entry.docTitle}</button><span className="break-words text-[#171C28]">{entry.value}</span></li>)}</ul>{m.entries.length > 2 && <Button size="small" onClick={() => setExpandedMismatches((prev) => ({ ...prev, [m.id]: !expanded }))} sx={{ mt: 1, px: 0, minWidth: 0, textTransform: "none" }}>{expanded ? "Show less" : `Show ${m.entries.length - 2} more`}</Button>}</div>; })}</div>
+                          <div><h2 className="text-sm font-bold text-[#071A42]">{t("Possible detail mismatches found across your files")}</h2><p className="mt-1 text-xs text-[#747B89]">{t("Check these values against the source documents. MngWell never changes them automatically.")}</p></div>
+                      <div className="space-y-3">{mismatches.map((m) => { const expanded = Boolean(expandedMismatches[m.id]); const entries = expanded ? m.entries : m.entries.slice(0, 2); return <div key={m.id} className="rounded-xl border border-amber-200 bg-white p-3"><p className="text-xs font-bold text-[#071A42]">{m.field} {t("differs")}</p><ul className="mt-2 space-y-2 text-xs">{entries.map((entry) => <li key={entry.docId} className="flex flex-col gap-0.5 border-t border-[#F1F3F7] pt-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"><button type="button" onClick={() => { setHighlightedDocId(entry.docId); const sourceDoc = documents.find((doc) => doc.id === entry.docId); if (sourceDoc) setSelectedFolderId(sourceDoc.folderId); }} className="text-left font-semibold text-[#1557E8] hover:underline">{entry.docTitle}</button><span className="break-words text-[#171C28]">{entry.value}</span></li>)}</ul>{m.entries.length > 2 && <Button size="small" onClick={() => setExpandedMismatches((prev) => ({ ...prev, [m.id]: !expanded }))} sx={{ mt: 1, px: 0, minWidth: 0, textTransform: "none" }}>{expanded ? t("Show less") : `${t("Show")} ${m.entries.length - 2} ${t("more")}`}</Button>}</div>; })}</div>
                         </div></div>
                       </Paper>}
                       </div>
@@ -3401,10 +3423,10 @@ export function MngWellDashboard() {
                   ) : (
                     <>
                       {(() => { const folder = folders.find((item) => item.id === selectedFolderId); const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7EAF0] bg-white p-4 sm:p-5">
-                        <div className="flex min-w-0 items-center gap-3"><Button variant="outlined" onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none", fontWeight: 600, borderRadius: 2, px: 1.75, py: 0.65, backgroundColor: "#EEF3FF", borderColor: "#D6E0F5", color: "#1557E8", "&:hover": { backgroundColor: "#1557E8", borderColor: "#1557E8", color: "#FFFFFF" } }}>Folders</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name || "Folder"}</h2>{folder?.isProtected && <Chip size="small" icon={<Lock className="h-3 w-3" />} label="Protected" sx={{ height: 22, fontSize: "0.7rem", fontWeight: 600, backgroundColor: "#ECFDF3", color: "#027A48" }} />}</div><p className="text-xs text-[#747B89]">{folderDocs.length} documents stored</p></div></div>
-                        <div className="flex flex-wrap items-center gap-2">{folder?.isProtected ? <Button variant="outlined" color="warning" onClick={() => handleLockProtectedFolder(folder.id)} startIcon={<Lock className="h-4 w-4" />} sx={{ textTransform: "none" }}>Lock folder</Button> : folder && <Button variant="outlined" onClick={() => handleToggleFolderProtection(folder, true)} startIcon={<Lock className="h-4 w-4" />} sx={{ textTransform: "none" }}>Protect folder</Button>}<Button variant="outlined" onClick={() => openRenameFolder(folder)} startIcon={<Pencil className="h-4 w-4" />} sx={{ textTransform: "none" }}>Rename</Button><Button variant="outlined" onClick={() => setDeleteFolderTarget(folder)} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>Remove folder</Button><Button variant="contained" onClick={() => handleOpenUploadInFolder(selectedFolderId)} startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>Add document</Button></div>
+                        <div className="flex min-w-0 items-center gap-3"><Button variant="outlined" onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none", fontWeight: 600, borderRadius: 2, px: 1.75, py: 0.65, backgroundColor: "#EEF3FF", borderColor: "#D6E0F5", color: "#1557E8", "&:hover": { backgroundColor: "#1557E8", borderColor: "#1557E8", color: "#FFFFFF" } }}>{t("Folders")}</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name || t("Folder")}</h2>{folder?.isProtected && <Chip size="small" icon={<Lock className="h-3 w-3" />} label={t("Protected")} sx={{ height: 22, fontSize: "0.7rem", fontWeight: 600, backgroundColor: "#ECFDF3", color: "#027A48" }} />}</div><p className="text-xs text-[#747B89]">{folderDocs.length} {t("documents stored")}</p></div></div>
+                        <div className="flex flex-wrap items-center gap-2">{folder?.isProtected ? <Button variant="outlined" color="warning" onClick={() => handleLockProtectedFolder(folder.id)} startIcon={<Lock className="h-4 w-4" />} sx={{ textTransform: "none" }}>{t("Lock folder")}</Button> : folder && <Button variant="outlined" onClick={() => handleToggleFolderProtection(folder, true)} startIcon={<Lock className="h-4 w-4" />} sx={{ textTransform: "none" }}>{t("Protect folder")}</Button>}<Button variant="outlined" onClick={() => openRenameFolder(folder)} startIcon={<Pencil className="h-4 w-4" />} sx={{ textTransform: "none" }}>{t("Rename")}</Button><Button variant="outlined" onClick={() => setDeleteFolderTarget(folder)} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>{t("Remove folder")}</Button><Button variant="contained" onClick={() => handleOpenUploadInFolder(selectedFolderId)} startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>{t("Add document")}</Button></div>
                       </div>; })()}
-                      {(() => { const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); const active = folderDocs.filter((doc) => doc.status !== "archived"); const values = [{ label: "Files", value: folderDocs.length, icon: FileText }, { label: "Expired", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: folderDocs.filter((doc) => doc.status === "archived").length, icon: RefreshCw }]; return <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2, backgroundColor: "#FFFFFF" }}><div className="grid grid-cols-2 divide-x divide-y divide-[#E7EAF0] sm:grid-cols-4 sm:divide-y-0">{values.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 px-3 py-2"><div><p className="text-xs text-[#747B89]">{item.label}</p><p className="mt-0.5 text-xl font-bold text-[#071A42]">{item.value}</p></div><item.icon className="h-5 w-5 text-[#1557E8]" /></div>)}</div></Paper>; })()}
+                      {(() => { const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); const active = folderDocs.filter((doc) => doc.status !== "archived"); const values = [{ label: "Files", value: folderDocs.length, icon: FileText }, { label: "Expired", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: folderDocs.filter((doc) => doc.status === "archived").length, icon: RefreshCw }]; return <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2, backgroundColor: "#FFFFFF" }}><div className="grid grid-cols-2 divide-x divide-y divide-[#E7EAF0] sm:grid-cols-4 sm:divide-y-0">{values.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 px-3 py-2"><div><p className="text-xs text-[#747B89]">{t(item.label)}</p><p className="mt-0.5 text-xl font-bold text-[#071A42]">{item.value}</p></div><item.icon className="h-5 w-5 text-[#1557E8]" /></div>)}</div></Paper>; })()}
                     </>
                   )}
                   {/* Documents List */}
@@ -3424,32 +3446,28 @@ export function MngWellDashboard() {
                         <FileText className="mx-auto h-10 w-10 text-[#1557E8]" />
                         <h3 className="mt-3 text-base font-bold text-[#071A42]">
                           {searchQuery
-                            ? "No matching papers found"
-                            : "No papers in this folder yet"}
+                            ? t("No matching papers found")
+                            : t("No papers in this folder yet")}
                         </h3>
-                        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#747B89]">
-                          Upload a passport, driving licence, insurance policy,
-                          or warranty card. MngWell will scan key dates for your
-                          review.
-                        </p>
+                        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#747B89]">{t("Upload a passport, driving licence, insurance policy,\n                          or warranty card. MngWell will scan key dates for your\n                          review.")}</p>
                       </Paper>
                     ) : (
                       filteredDocs.map((doc) => {
                         const isPdf = doc.fileName?.toLowerCase().endsWith(".pdf");
                         return <Paper id={`document-card-${doc.id}`} key={doc.id} elevation={0} sx={{ border: highlightedDocId === doc.id ? "2px solid #1557E8" : "1px solid #E7EAF0", borderRadius: 2.5, backgroundColor: "#FFFFFF", p: 1.25, minWidth: 0 }}>
                           <button type="button" onClick={() => openDocumentDetails(doc)} className="block w-full overflow-hidden rounded-lg border border-[#E7EAF0] bg-[#F8F9FC]" aria-label={`Preview ${doc.title}`}>
-                            {doc.fileUrl && !isPdf ? <img src={doc.fileUrl} alt={`Preview of ${doc.title}`} className="h-28 w-full object-cover" /> : <div className="flex h-28 items-center justify-center text-[#1557E8]"><FileText className="h-8 w-8" />{isPdf && <span className="ml-2 text-xs font-semibold">PDF</span>}</div>}
+                            {doc.fileUrl && !isPdf ? <img src={doc.fileUrl} alt={`Preview of ${doc.title}`} className="h-28 w-full object-cover" /> : <div className="flex h-28 items-center justify-center text-[#1557E8]"><FileText className="h-8 w-8" />{isPdf && <span className="ml-2 text-xs font-semibold">{t("PDF")}</span>}</div>}
                           </button>
                           <button type="button" onClick={() => openDocumentDetails(doc)} className="mt-2 block w-full truncate text-left text-sm font-semibold text-[#071A42]" title={doc.title}>{doc.title}</button>
-                          <p className="mt-0.5 truncate text-[11px] text-[#747B89]">{doc.docType}</p>
-                          <p className="mt-1 truncate text-[11px] font-medium text-[#536078]">{doc.expiryDate ? getDaysLeftLabel(doc.expiryDate) : "No expiry date"}</p>
+                          <p className="mt-0.5 truncate text-[11px] text-[#747B89]">{t(doc.docType)}</p>
+                          <p className="mt-1 truncate text-[11px] font-medium text-[#536078]">{doc.expiryDate ? getDaysLeftLabel(doc.expiryDate, t) : t("No expiry date")}</p>
                           <div className="mt-2 flex items-center justify-between gap-1 border-t border-[#E7EAF0] pt-2">
-                            <Button size="small" onClick={() => openDocumentDetails(doc)} sx={{ minWidth: 0, px: 0.5, textTransform: "none", fontSize: "0.72rem" }}>View details</Button>
+                            <Button size="small" onClick={() => openDocumentDetails(doc)} sx={{ minWidth: 0, px: 0.5, textTransform: "none", fontSize: "0.72rem" }}>{t("View details")}</Button>
                             <div className="flex items-center">
-                              <IconButton aria-label={`Rename ${doc.title}`} title="Rename file" onClick={() => openDocumentDetails(doc)} size="small"><Pencil className="h-4 w-4" /></IconButton>
-                              <IconButton aria-label={`Remove ${doc.title}`} title="Remove file" onClick={() => setDocumentDeleteTarget(doc)} size="small"><Trash2 className="h-4 w-4 text-red-600" /></IconButton>
-                              {!doc.confirmed && <IconButton aria-label={`Confirm expiry for ${doc.title}`} title="Confirm date" onClick={() => handleConfirmExpiry(doc.id)} size="small"><CheckCircle2 className="h-4 w-4 text-[#1557E8]" /></IconButton>}
-                              <IconButton aria-label={`Mark ${doc.title} renewed`} title="Mark renewed" onClick={() => { setRenewDoc(doc); setRenewNewTitle(`${doc.title} (Renewed)`); }} size="small"><RefreshCw className="h-4 w-4" /></IconButton>
+                              <IconButton aria-label={`Rename ${doc.title}`} title={t("Rename file")} onClick={() => openDocumentDetails(doc)} size="small"><Pencil className="h-4 w-4" /></IconButton>
+                              <IconButton aria-label={`Remove ${doc.title}`} title={t("Remove file")} onClick={() => setDocumentDeleteTarget(doc)} size="small"><Trash2 className="h-4 w-4 text-red-600" /></IconButton>
+                              {!doc.confirmed && <IconButton aria-label={`Confirm expiry for ${doc.title}`} title={t("Confirm date")} onClick={() => handleConfirmExpiry(doc.id)} size="small"><CheckCircle2 className="h-4 w-4 text-[#1557E8]" /></IconButton>}
+                              <IconButton aria-label={`Mark ${doc.title} renewed`} title={t("Mark renewed")} onClick={() => { setRenewDoc(doc); setRenewNewTitle(`${doc.title} (Renewed)`); }} size="small"><RefreshCw className="h-4 w-4" /></IconButton>
                             </div>
                           </div>
                         </Paper>;
@@ -3470,9 +3488,7 @@ export function MngWellDashboard() {
                       >
                         <div className="flex items-center gap-2">
                           <Archive className="h-4.5 w-4.5 text-[#747B89]" />
-                          <h3 className="text-sm font-bold text-[#071A42]">
-                            Archived Old Copies ({archivedDocs.filter((doc) => doc.folderId === selectedFolderId).length})
-                          </h3>
+                          <h3 className="text-sm font-bold text-[#071A42]">{t("Archived Old Copies (")}{archivedDocs.filter((doc) => doc.folderId === selectedFolderId).length}{t(")")}</h3>
                         </div>
                         <div className="mt-3 space-y-2">
                           {archivedDocs.filter((doc) => doc.folderId === selectedFolderId).map((arch) => (
@@ -3483,7 +3499,7 @@ export function MngWellDashboard() {
                               <span className="font-medium text-[#071A42]">
                                 {arch.title}
                               </span>
-                              <span>Archived after renewal</span>
+                              <span>{t("Archived after renewal")}</span>
                             </div>
                           ))}
                         </div>
@@ -3524,10 +3540,10 @@ export function MngWellDashboard() {
                     />
                     <div>
                       <h1 className="text-2xl font-bold text-[#071A42]">
-                        MngWell AI
+                        {t("MngWell AI")}
                       </h1>
                       <p className="text-sm text-[#747B89]">
-                        Powered by MngWell · AI Document Intelligence across your records, renewals, and source citations.
+                        {t("Powered by MngWell · AI Document Intelligence across your records, renewals, and source citations.")}
                       </p>
                     </div>
                   </div>
@@ -3540,9 +3556,7 @@ export function MngWellDashboard() {
                         startIcon={<Lock className="h-4 w-4" />}
                         onClick={handleEndAiSession}
                         sx={{ borderRadius: 2, textTransform: "none", fontWeight: 600 }}
-                      >
-                        End Session ({formatSessionCountdown(aiRemainingSeconds)})
-                      </Button>
+                      >{t("End Session (")}{formatSessionCountdown(aiRemainingSeconds)}{t(")")}</Button>
                     )}
                     <Button
                       variant="contained"
@@ -3552,7 +3566,7 @@ export function MngWellDashboard() {
                       disabled={aiLoading}
                       sx={{ backgroundColor: "#1557E8", borderRadius: 2, textTransform: "none", fontWeight: 600, "&:hover": { backgroundColor: "#0D43BD" } }}
                     >
-                      New chat
+                      {t("New chat")}
                     </Button>
                     <Button
                       variant="outlined"
@@ -3561,7 +3575,7 @@ export function MngWellDashboard() {
                       onClick={() => setChatHistoryOpen(true)}
                       sx={{ borderColor: "#DCE2EC", color: "#071A42", borderRadius: 2, textTransform: "none", fontWeight: 600, "&:hover": { borderColor: "#9BB7F5", backgroundColor: "#EEF3FF" } }}
                     >
-                      History{chatHistory.length || chatSessions.length ? ` (${chatSessions.length + (chatHistory.length ? 1 : 0)})` : ""}
+                      {t("History")}{chatHistory.length || chatSessions.length ? ` (${chatSessions.length + (chatHistory.length ? 1 : 0)})` : ""}
                     </Button>
                     <Button
                       variant="outlined"
@@ -3571,7 +3585,7 @@ export function MngWellDashboard() {
                       disabled={chatHistory.length === 0 && chatSessions.length === 0}
                       sx={{ borderColor: "#F0D2D0", color: "#B42318", borderRadius: 2, textTransform: "none", fontWeight: 600, "&:hover": { borderColor: "#E5A6A2", backgroundColor: "#FEF3F2" }, "&.Mui-disabled": { color: "#A0A6B1", borderColor: "#E7EAF0" } }}
                     >
-                      Clear history
+                      {t("Clear history")}
                     </Button>
                   </div>
                 </div>
@@ -3582,31 +3596,22 @@ export function MngWellDashboard() {
                       {!securityStatus?.hasSecurityPassword ? (
                         <>
                           <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
-                          <span className="text-[#536078]">
-                            Create a <strong className="text-[#071A42]">Security Password</strong> before asking questions about your uploaded documents.
-                          </span>
+                          <span className="text-[#536078]">{t("Create a")} <strong className="text-[#071A42]">{t("Security Password")}</strong> {t("before asking questions about your uploaded documents.")}</span>
                         </>
                       ) : aiUnlockedUntil && aiRemainingSeconds > 0 ? (
                         <>
                           <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-                          <span className="font-medium text-[#027A48]">
-                            Verified session active ·{" "}
+                          <span className="font-medium text-[#027A48]">{t("Verified session active ·")}{" "}
                             <strong className="tabular-nums">
                               {formatSessionCountdown(aiRemainingSeconds)}
-                            </strong>{" "}
-                            remaining
-                          </span>
+                            </strong>{" "}{t("remaining")}</span>
                         </>
                       ) : (
                         <>
                           <Lock className="h-4 w-4 shrink-0 text-[#1557E8]" />
-                          <span className="text-[#536078]">
-                            Document session locked · Password verification opens a{" "}
+                          <span className="text-[#536078]">{t("Document session locked · Password verification opens a")}{" "}
                             <strong className="text-[#071A42]">
-                              {Math.round(Number(securityStatus?.aiSessionDurationSeconds || 300) / 60)}-minute
-                            </strong>{" "}
-                            session.
-                          </span>
+                              {Math.round(Number(securityStatus?.aiSessionDurationSeconds || 300) / 60)}{t("-minute")}</strong>{" "}{t("session.")}</span>
                         </>
                       )}
                     </div>
@@ -3619,7 +3624,7 @@ export function MngWellDashboard() {
                           onClick={() => setActiveTab("settings")}
                           sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 600, borderRadius: 1.5 }}
                         >
-                          Set Up Password
+                          {t("Set Up Password")}
                         </Button>
                       ) : (
                         <>
@@ -3636,7 +3641,7 @@ export function MngWellDashboard() {
                               }}
                               sx={{ textTransform: "none", fontWeight: 600, borderRadius: 1.5 }}
                             >
-                              Verify Password
+                              {t("Verify Password")}
                             </Button>
                           )}
                           <Button
@@ -3645,7 +3650,7 @@ export function MngWellDashboard() {
                             onClick={() => setActiveTab("settings")}
                             sx={{ textTransform: "none", fontWeight: 600, color: "#1557E8" }}
                           >
-                            Session Settings
+                            {t("Session Settings")}
                           </Button>
                         </>
                       )}
@@ -3658,8 +3663,8 @@ export function MngWellDashboard() {
                     <div className="flex items-center gap-3">
                       <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]"><Clock className="h-5 w-5" /></span>
                       <span>
-                        <span className="block text-lg font-bold text-[#071A42]">Chat history</span>
-                        <span className="mt-0.5 block text-xs font-normal text-[#747B89]">Open a saved conversation to continue it.</span>
+                        <span className="block text-lg font-bold text-[#071A42]">{t("Chat history")}</span>
+                        <span className="mt-0.5 block text-xs font-normal text-[#747B89]">{t("Open a saved conversation to continue it.")}</span>
                       </span>
                     </div>
                   </DialogTitle>
@@ -3667,8 +3672,8 @@ export function MngWellDashboard() {
                     {chatHistory.length === 0 && chatSessions.length === 0 ? (
                       <div className="py-8 text-center">
                         <Clock className="mx-auto h-8 w-8 text-[#98A2B3]" />
-                        <p className="mt-2 text-sm font-semibold text-[#071A42]">No chats yet</p>
-                        <p className="mt-1 text-xs text-[#747B89]">Start a chat and use New chat to save it here.</p>
+                        <p className="mt-2 text-sm font-semibold text-[#071A42]">{t("No chats yet")}</p>
+                        <p className="mt-1 text-xs text-[#747B89]">{t("Start a chat and use New chat to save it here.")}</p>
                       </div>
                     ) : (
                       <div className="space-y-2.5">
@@ -3687,10 +3692,10 @@ export function MngWellDashboard() {
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <p className="truncate text-sm font-semibold text-[#071A42]">{session.title || session.messages[0]?.q || "Untitled chat"}</p>
-                                  {session.id === "current" && <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10px] font-semibold text-[#1557E8]">Current</span>}
+                                  {session.id === "current" && <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10px] font-semibold text-[#1557E8]">{t("Current")}</span>}
                                 </div>
                                 <p className="mt-1 line-clamp-1 whitespace-pre-line text-xs leading-5 text-[#667085]">{session.messages.at(-1)?.answer}</p>
-                                <p className="mt-1.5 text-[11px] font-medium text-[#8A93A3]">{session.messages.length} exchange{session.messages.length === 1 ? "" : "s"}</p>
+                                <p className="mt-1.5 text-[11px] font-medium text-[#8A93A3]">{session.messages.length} {t("exchange")}{session.messages.length === 1 ? "" : "s"}</p>
                               </div>
                               <ChevronRight className="h-4 w-4 shrink-0 text-[#98A2B3]" />
                             </div>
@@ -3700,17 +3705,17 @@ export function MngWellDashboard() {
                     )}
                   </DialogContent>
                   <DialogActions sx={{ borderTop: "1px solid #EEF0F4", p: 2 }}>
-                    <Button onClick={() => setChatHistoryOpen(false)} variant="outlined" sx={{ borderColor: "#DCE2EC", color: "#344054", textTransform: "none", fontWeight: 600 }}>Close</Button>
+                    <Button onClick={() => setChatHistoryOpen(false)} variant="outlined" sx={{ borderColor: "#DCE2EC", color: "#344054", textTransform: "none", fontWeight: 600 }}>{t("Close")}</Button>
                   </DialogActions>
                 </Dialog>
 
                 <Dialog disableScrollLock open={clearChatHistoryOpen} onClose={() => setClearChatHistoryOpen(false)} fullWidth maxWidth="xs">
-                  <DialogTitle sx={{ color: "#071A42", fontWeight: 700 }}>Clear chat history?</DialogTitle>
+                  <DialogTitle sx={{ color: "#071A42", fontWeight: 700 }}>{t("Clear chat history?")}</DialogTitle>
                   <DialogContent>
-                    <p className="text-sm leading-6 text-[#596273]">This removes all questions and answers from this session.</p>
+                    <p className="text-sm leading-6 text-[#596273]">{t("This removes all questions and answers from this session.")}</p>
                   </DialogContent>
                   <DialogActions sx={{ p: 2 }}>
-                    <Button onClick={() => setClearChatHistoryOpen(false)} variant="outlined" sx={cancelActionSx}>Cancel</Button>
+                    <Button onClick={() => setClearChatHistoryOpen(false)} variant="outlined" sx={cancelActionSx}>{t("Cancel")}</Button>
                     <Button
                       color="error"
                       variant="contained"
@@ -3722,9 +3727,7 @@ export function MngWellDashboard() {
                         setChatHistoryOpen(false);
                       }}
                       sx={{ textTransform: "none", fontWeight: 600 }}
-                    >
-                      Clear history
-                    </Button>
+                    >{t("Clear history")}</Button>
                   </DialogActions>
                 </Dialog>
 
@@ -3747,29 +3750,29 @@ export function MngWellDashboard() {
                           </span>
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-[#071A42]">
-                              What would you like to know?
+                              {t("What would you like to know?")}
                             </p>
                             <p className="mt-1 text-xs leading-relaxed text-[#747B89]">
-                              Ask a question about your saved documents. Answers include links to their source files.
+                              {t("Ask a question about your saved documents. Answers include links to their source files.")}
                             </p>
                           </div>
                         </div>
                         <div className="mt-4 flex flex-wrap gap-2">
                           {[
-                            "When does my driving licence expire?",
-                            "Create a renewal plan for my driving licence",
+                            "How do I create a PAN card?",
+                            "When does my passport expire?",
                             "Compare my Aadhaar and PAN names",
-                            "How do I renew a driving licence?",
-                            "Are there any missing details in my documents?",
-                            "Which of my documents have upcoming renewals?",
+                            "What documents are needed for driving licence renewal?",
+                            "Which of my documents are expiring?",
+                            "How do I renew my vehicle insurance?",
                           ].map((suggestion) => (
                             <button
                               key={suggestion}
                               type="button"
-                              onClick={() => setQuestion(suggestion)}
+                              onClick={() => setQuestion(t(suggestion))}
                               className="rounded-full border border-[#D6E0F5] bg-white px-3 py-2 text-left text-xs font-medium text-[#25416F] transition hover:border-[#1557E8] hover:bg-[#EEF3FF]"
                             >
-                              {suggestion}
+                              {t(suggestion)}
                             </button>
                           ))}
                         </div>
@@ -3781,8 +3784,8 @@ export function MngWellDashboard() {
                             <button
                               type="button"
                               onClick={() => setChatHistory((previous) => previous.filter((entry) => entry.id !== item.id))}
-                              aria-label="Delete this question and answer"
-                              title="Delete this chat"
+                              aria-label={t("Delete this question and answer")}
+                              title={t("Delete this chat")}
                               className="mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center self-end rounded-full text-[#98A2B3] transition hover:bg-[#FEF3F2] hover:text-[#B42318] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1557E8]"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -3799,7 +3802,7 @@ export function MngWellDashboard() {
                                 className="h-9 w-9 shrink-0 rounded-lg border border-[#E7EAF0] bg-white object-contain"
                               />
                               <p className="text-sm font-bold text-[#071A42]">
-                                MngWell AI
+                                {t("MngWell AI")}
                               </p>
                             </div>
                             <MarkdownMessage content={item.answer} className="mt-3" />
@@ -3812,10 +3815,31 @@ export function MngWellDashboard() {
                                   startIcon={<ShieldCheck className="h-4 w-4" />}
                                   onClick={() => setActiveTab("settings")}
                                   sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 600, borderRadius: 2 }}
-                                >
-                                  Set Up Security Password
-                                </Button>
+                                >{t("Set Up Security Password")}</Button>
                               </div>
+                            )}
+                            {Array.isArray(item.lockedFolders) && item.lockedFolders.length > 0 && (
+                              <div className="mt-3 flex flex-wrap gap-2">
+                                {item.lockedFolders.map((lf) => (
+                                  <Button
+                                    key={lf.id}
+                                    size="small"
+                                    variant="outlined"
+                                    startIcon={<Unlock className="h-3.5 w-3.5" />}
+                                    onClick={() => {
+                                      const fullFolder = folders.find((f) => String(f.id) === String(lf.id));
+                                      setUnlockFolderTarget(fullFolder || { id: lf.id, name: lf.name });
+                                      setUnlockFolderPassword("");
+                                      setUnlockFolderError("");
+                                    }}
+                                    sx={{ textTransform: "none", fontWeight: 600, borderRadius: 2 }}
+                                  >{t("Unlock")} {lf.name}
+                                  </Button>
+                                ))}
+                              </div>
+                            )}
+                            {item.isError && (
+                              <p className="mt-2 text-xs font-medium text-[#B42318]">{t("Request could not be completed. Please try again.")}</p>
                             )}
                             {item.sources.length > 0 && (
                               <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-[#EEF0F4] pt-2.5 text-xs">
@@ -3831,7 +3855,7 @@ export function MngWellDashboard() {
                                   >
                                     <FileText className="h-3.5 w-3.5 shrink-0" />
                                     <span>{src.title}</span>
-                                    {src.page && <span className="text-[#667085]">· {src.page}</span>}
+                                    {src.page && <span className="text-[#667085]">{t("·")}{src.page}</span>}
                                   </button>
                                 ))}
                               </div>
@@ -3854,7 +3878,7 @@ export function MngWellDashboard() {
                         size="medium"
                         value={question}
                         onChange={(e) => setQuestion(e.target.value)}
-                        placeholder="Ask a question about your documents..."
+                        placeholder={t("Ask about your documents, expiry dates, comparisons, or general guidance...")}
                         sx={{
                           "& .MuiOutlinedInput-root": {
                             minHeight: 50,
@@ -3882,9 +3906,7 @@ export function MngWellDashboard() {
                           borderRadius: 2.5,
                           "&:hover": { backgroundColor: "#071A42" },
                         }}
-                      >
-                        Ask
-                      </Button>
+                      >{t("Ask")}</Button>
                     </form>
                   </div>
                 </Paper>
@@ -3895,8 +3917,8 @@ export function MngWellDashboard() {
               <div className="mx-auto w-full max-w-4xl space-y-5">
                 <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#DCE6FA] pb-4">
                   <div>
-                    <h1 className="text-2xl font-bold text-[#071A42]">Notifications</h1>
-                    <p className="mt-1 text-sm text-[#536078]">Renewal reminders and important MngWell updates appear here.</p>
+                    <h1 className="text-2xl font-bold text-[#071A42]">{t("Notifications")}</h1>
+                    <p className="mt-1 text-sm text-[#536078]">{t("Renewal reminders and important MngWell updates appear here.")}</p>
                   </div>
                   <Button
                     variant="outlined"
@@ -3905,15 +3927,15 @@ export function MngWellDashboard() {
                     onClick={refreshWebsiteReminders}
                     sx={{ borderColor: "#AFC4F5", color: "#123B9B", textTransform: "none", fontWeight: 700 }}
                   >
-                    Refresh
+                    {t("Refresh")}
                   </Button>
                 </div>
 
                 {websiteReminders.length > 0 && (
                   <section aria-labelledby="notification-renewals" className="space-y-3">
                     <div className="flex items-center justify-between gap-3">
-                      <h2 id="notification-renewals" className="text-lg font-bold text-[#071A42]">Renewal reminders</h2>
-                      <span className="rounded-full bg-[#FDE8E7] px-3 py-1 text-xs font-bold text-[#B42318]">{websiteReminders.length} due</span>
+                      <h2 id="notification-renewals" className="text-lg font-bold text-[#071A42]">{t("Renewal reminders")}</h2>
+                      <span className="rounded-full bg-[#FDE8E7] px-3 py-1 text-xs font-bold text-[#B42318]">{websiteReminders.length} {t("due")}</span>
                     </div>
                     {websiteReminders.map((reminder) => (
                       <article key={reminder.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#F5B7B3] bg-[#FFF8F7] p-4 sm:p-5">
@@ -3922,14 +3944,12 @@ export function MngWellDashboard() {
                           <div className="min-w-0">
                             <h3 className="truncate font-bold text-[#071A42]">{reminder.title}</h3>
                             <p className="mt-1 text-sm font-semibold text-[#8F1D18]">
-                              {reminder.daysLeft === 0 ? "Expires today" : `Expires in ${reminder.daysLeft} day${reminder.daysLeft === 1 ? "" : "s"}`} · {reminder.expiryDate}
+                              {reminder.daysLeft === 0 ? "Expires today" : `Expires in ${reminder.daysLeft} day${reminder.daysLeft === 1 ? "" : "s"}`}{t("·")}{reminder.expiryDate}
                             </p>
-                            <p className="mt-1 text-xs text-[#536078]">Your {reminder.scheduledDay}-day website reminder is due.</p>
+                            <p className="mt-1 text-xs text-[#536078]">{t("Your")} {reminder.scheduledDay} {t("-day website reminder is due.")}</p>
                           </div>
                         </div>
-                        <Button size="small" variant="outlined" onClick={() => jumpToDocument(reminder.id)} sx={{ borderColor: "#E4A29D", color: "#8F1D18", textTransform: "none", fontWeight: 700, whiteSpace: "nowrap", "&:hover": { borderColor: "#B42318", backgroundColor: "#FFF1F0" } }}>
-                          View paper
-                        </Button>
+                        <Button size="small" variant="outlined" onClick={() => jumpToDocument(reminder.id)} sx={{ borderColor: "#E4A29D", color: "#8F1D18", textTransform: "none", fontWeight: 700, whiteSpace: "nowrap", "&:hover": { borderColor: "#B42318", backgroundColor: "#FFF1F0" } }}>{t("View paper")}</Button>
                       </article>
                     ))}
                   </section>
@@ -3937,15 +3957,15 @@ export function MngWellDashboard() {
 
                 {platformAnnouncements.length > 0 && (
                   <section aria-labelledby="notification-updates" className="space-y-3">
-                    <h2 id="notification-updates" className="text-lg font-bold text-[#071A42]">Platform updates</h2>
+                    <h2 id="notification-updates" className="text-lg font-bold text-[#071A42]">{t("Platform updates")}</h2>
                     {platformAnnouncements.map((item) => (
                       <article key={item._id} className="rounded-2xl border border-[#C9D8FB] bg-[#F5F8FF] p-4 sm:p-5">
                         <div className="flex items-start gap-3">
                           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#E7EEFF] text-[#1557E8]"><Bell className="h-5 w-5" /></span>
                           <div className="min-w-0">
-                            <h3 className="font-bold text-[#071A42]">{item.title}</h3>
-                            <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-[#344D7A]">{item.message}</p>
-                            <p className="mt-2 text-xs font-medium text-[#536078]">{new Date(item.publishedAt).toLocaleDateString()}</p>
+                            <h3 className="font-bold text-[#071A42]">{t(item.title)}</h3>
+                            <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-[#344D7A]">{t(item.message)}</p>
+                            <p className="mt-2 text-xs font-medium text-[#536078]">{new Date(item.publishedAt).toLocaleDateString(uiLocale)}</p>
                           </div>
                         </div>
                       </article>
@@ -3956,11 +3976,9 @@ export function MngWellDashboard() {
                 {websiteReminders.length === 0 && platformAnnouncements.length === 0 && (
                   <Paper elevation={0} sx={{ border: "1px solid #DCE6FA", borderRadius: 4, backgroundColor: "#FFFFFF", p: { xs: 4, sm: 7 }, textAlign: "center" }}>
                     <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#EEF3FF] text-[#1557E8]"><Bell className="h-7 w-7" /></span>
-                    <h2 className="mt-4 text-lg font-bold text-[#071A42]">You’re all caught up</h2>
-                    <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-[#536078]">When a selected renewal reminder is due or there’s a platform update, it will show up here.</p>
-                    <Button variant="contained" disableElevation onClick={() => setActiveTab("reminders")} sx={{ mt: 2.5, backgroundColor: "#1557E8", textTransform: "none", fontWeight: 700 }}>
-                      Review reminder settings
-                    </Button>
+                    <h2 className="mt-4 text-lg font-bold text-[#071A42]">{t("You’re all caught up")}</h2>
+                    <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-[#536078]">{t("When a selected renewal reminder is due or there’s a platform update, it will show up here.")}</p>
+                    <Button variant="contained" disableElevation onClick={() => setActiveTab("reminders")} sx={{ mt: 2.5, backgroundColor: "#1557E8", textTransform: "none", fontWeight: 700 }}>{t("Review reminder settings")}</Button>
                   </Paper>
                 )}
               </div>
@@ -3972,30 +3990,24 @@ export function MngWellDashboard() {
             {activeTab === "reminders" && (
               <div className="mx-auto w-full max-w-none space-y-4">
                 <div className="border-b border-[#E7EAF0] pb-4">
-                  <h1 className="text-2xl font-bold text-[#071A42]">
-                    Expiry &amp; Reminders
-                  </h1>
-                  <p className="text-sm text-[#747B89]">
-                    Choose 30-day, 7-day, or 2-day alerts before expiry. Email
-                    and website alerts are included on Free; WhatsApp alerts are
-                    available on Premium.
-                  </p>
+                  <h1 className="text-2xl font-bold text-[#071A42]">{t("Expiry & Reminders")}</h1>
+                  <p className="text-sm text-[#747B89]">{t("Choose 30-day, 7-day, or 2-day alerts before expiry. Email\n                    and website alerts are included on Free; WhatsApp alerts are\n                    available on Premium.")}</p>
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-[#B42318]"><AlertTriangle className="h-4 w-4" />Expired — renew now</span>
-                    <span className="inline-flex items-center gap-1.5 font-medium text-[#A15C00]"><Clock className="h-4 w-4" />Expiring soon — plan renewal</span>
-                    <span className="inline-flex items-center gap-1.5 font-medium text-[#667085]"><CheckCircle2 className="h-4 w-4" />No expiry date / up to date</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#B42318]"><AlertTriangle className="h-4 w-4" />{t("Expired — renew now")}</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#A15C00]"><Clock className="h-4 w-4" />{t("Expiring soon — plan renewal")}</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#667085]"><CheckCircle2 className="h-4 w-4" />{t("No expiry date / up to date")}</span>
                   </div>
                 </div>
 
                 {platformAnnouncements.length > 0 && (
                   <section className="rounded-2xl border border-[#C9D8FB] bg-[#F5F8FF] p-4 sm:p-5">
-                    <div className="flex items-center gap-2 text-sm font-bold text-[#071A42]"><BellRing className="h-4 w-4 text-[#1557E8]" />Platform updates</div>
+                    <div className="flex items-center gap-2 text-sm font-bold text-[#071A42]"><BellRing className="h-4 w-4 text-[#1557E8]" />{t("Platform updates")}</div>
                     <div className="mt-3 grid gap-3 md:grid-cols-2">
                       {platformAnnouncements.map((item) => (
                         <article key={item._id} className="rounded-xl border border-[#DDE7FF] bg-white p-4">
-                          <p className="text-sm font-semibold text-[#071A42]">{item.title}</p>
-                          <p className="mt-1 whitespace-pre-wrap text-sm leading-5 text-[#596273]">{item.message}</p>
-                          <p className="mt-2 text-xs text-[#747B89]">{new Date(item.publishedAt).toLocaleDateString()}</p>
+                          <p className="text-sm font-semibold text-[#071A42]">{t(item.title)}</p>
+                          <p className="mt-1 whitespace-pre-wrap text-sm leading-5 text-[#596273]">{t(item.message)}</p>
+                          <p className="mt-2 text-xs text-[#747B89]">{new Date(item.publishedAt).toLocaleDateString(uiLocale)}</p>
                         </article>
                       ))}
                     </div>
@@ -4007,11 +4019,10 @@ export function MngWellDashboard() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-sm font-bold text-[#8F1D18]">
                         <BellRing className="h-4 w-4" />
-                        <h2 id="website-reminders-title">Renewal reminders</h2>
+                        <h2 id="website-reminders-title">{t("Renewal reminders")}</h2>
                       </div>
                       <span className="rounded-full bg-[#FDE8E7] px-2.5 py-1 text-xs font-bold text-[#B42318]">
-                        {websiteReminders.length} due today
-                      </span>
+                        {websiteReminders.length} {t("due today")}</span>
                     </div>
                     <div className="mt-3 grid gap-2 md:grid-cols-2">
                       {websiteReminders.map((reminder) => (
@@ -4019,12 +4030,10 @@ export function MngWellDashboard() {
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-[#071A42]">{reminder.title}</p>
                             <p className="mt-1 text-xs font-medium text-[#8F1D18]">
-                              {reminder.daysLeft === 0 ? "Expires today" : `Expires in ${reminder.daysLeft} day${reminder.daysLeft === 1 ? "" : "s"}`} · {reminder.expiryDate}
+                              {reminder.daysLeft === 0 ? "Expires today" : `Expires in ${reminder.daysLeft} day${reminder.daysLeft === 1 ? "" : "s"}`}{t("·")}{reminder.expiryDate}
                             </p>
                           </div>
-                          <Button size="small" variant="outlined" onClick={() => jumpToDocument(reminder.id)} sx={{ borderColor: "#E4A29D", color: "#8F1D18", textTransform: "none", fontWeight: 700, whiteSpace: "nowrap", "&:hover": { borderColor: "#B42318", backgroundColor: "#FFF1F0" } }}>
-                            View paper
-                          </Button>
+                          <Button size="small" variant="outlined" onClick={() => jumpToDocument(reminder.id)} sx={{ borderColor: "#E4A29D", color: "#8F1D18", textTransform: "none", fontWeight: 700, whiteSpace: "nowrap", "&:hover": { borderColor: "#B42318", backgroundColor: "#FFF1F0" } }}>{t("View paper")}</Button>
                         </article>
                       ))}
                     </div>
@@ -4043,13 +4052,8 @@ export function MngWellDashboard() {
                     }}
                   >
                     <BellRing className="mx-auto h-10 w-10 text-[#1557E8]" />
-                    <h2 className="mt-3 text-base font-bold text-[#071A42]">
-                      No expiry reminders scheduled yet
-                    </h2>
-                    <p className="mt-1 text-xs text-[#747B89]">
-                      Upload a paper with an expiry date to customize your
-                      30-day, 7-day, and 2-day reminder settings.
-                    </p>
+                    <h2 className="mt-3 text-base font-bold text-[#071A42]">{t("No expiry reminders scheduled yet")}</h2>
+                    <p className="mt-1 text-xs text-[#747B89]">{t("Upload a paper with an expiry date to customize your\n                      30-day, 7-day, and 2-day reminder settings.")}</p>
                     <Button
                       variant="contained"
                       size="small"
@@ -4062,9 +4066,7 @@ export function MngWellDashboard() {
                         fontWeight: 600,
                         borderRadius: 2,
                       }}
-                    >
-                      Upload Paper
-                    </Button>
+                    >{t("Upload Paper")}</Button>
                   </Paper>
                 ) : (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
@@ -4094,8 +4096,8 @@ export function MngWellDashboard() {
                             <h2 className="truncate text-sm font-bold leading-5 text-[#071A42]" title={doc.title}>
                               {doc.title}
                             </h2>
-                            <p className="mt-1.5 truncate text-xs leading-5 text-[#747B89]" title={doc.expiryDate ? `Expiry: ${doc.expiryDate} · ${getDaysLeftLabel(doc.expiryDate)}` : "No expiry date"}>
-                              {doc.expiryDate ? `Expiry: ${doc.expiryDate} · ${getDaysLeftLabel(doc.expiryDate)}` : "No expiry date"}
+                            <p className="mt-1.5 truncate text-xs leading-5 text-[#747B89]" title={doc.expiryDate ? `${t("Expiry:")} ${doc.expiryDate} · ${getDaysLeftLabel(doc.expiryDate, t)}` : t("No expiry date")}>
+                              {doc.expiryDate ? `${t("Expiry:")} ${doc.expiryDate} · ${getDaysLeftLabel(doc.expiryDate, t)}` : t("No expiry date")}
                             </p>
                             <span className="mt-2.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-semibold leading-tight" style={{ color: statusConfig.color, backgroundColor: statusConfig.background }}>
                               <StatusIcon className="h-3.5 w-3.5 shrink-0" />
@@ -4116,17 +4118,13 @@ export function MngWellDashboard() {
                                 px: 1,
                                 minWidth: 0,
                               }}
-                            >
-                              Confirm date
-                            </Button>
+                            >{t("Confirm date")}</Button>
                           )}
                         </div>
 
                         <div className="mt-3.5 space-y-3">
                           <div>
-                            <p className="text-xs font-bold leading-5 text-[#071A42]">
-                              Remind me
-                            </p>
+                            <p className="text-xs font-bold leading-5 text-[#071A42]">{t("Remind me")}</p>
                             <div className="mt-1.5 grid grid-cols-1 gap-y-0.5" role="group" aria-label={`${doc.title} reminder days`}>
                               {REMINDER_DAY_OPTIONS.map((opt) => {
                                 const selected = (reminderSettings.days || []).includes(
@@ -4147,7 +4145,7 @@ export function MngWellDashboard() {
                                         }}
                                       />
                                     }
-                                    label={opt.label}
+                                    label={t(opt.label)}
                                     sx={{
                                       m: 0,
                                       minHeight: 28,
@@ -4165,9 +4163,7 @@ export function MngWellDashboard() {
                           </div>
 
                           <div className="border-t border-[#F0F2F5] pt-2.5">
-                            <p className="text-xs font-bold leading-5 text-[#071A42]">
-                              Send via
-                            </p>
+                            <p className="text-xs font-bold leading-5 text-[#071A42]">{t("Send via")}</p>
                             <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0">
                               <FormControlLabel
                                 control={
@@ -4179,7 +4175,7 @@ export function MngWellDashboard() {
                                     }
                                   />
                                 }
-                                  label={<span>Email</span>}
+                                  label={<span>{t("Email")}</span>}
                                   sx={{ m: 0, minHeight: 26, "& .MuiCheckbox-root": { p: 0.5 }, "& .MuiFormControlLabel-label": { fontSize: "0.68rem", lineHeight: 1.25 } }}
                               />
                               <FormControlLabel
@@ -4192,7 +4188,7 @@ export function MngWellDashboard() {
                                     }
                                   />
                                 }
-                                  label={<span>Website</span>}
+                                  label={<span>{t("Website")}</span>}
                                   sx={{ m: 0, minHeight: 26, "& .MuiCheckbox-root": { p: 0.5 }, "& .MuiFormControlLabel-label": { fontSize: "0.68rem", lineHeight: 1.25 } }}
                               />
                               <FormControlLabel
@@ -4205,7 +4201,7 @@ export function MngWellDashboard() {
                                     }
                                   />
                                 }
-                                  label={<span>WhatsApp{planId !== "premium" ? " · Premium" : ""}</span>}
+                                  label={<span>{t("WhatsApp")}{planId !== "premium" ? " · Premium" : ""}</span>}
                                   sx={{ m: 0, minHeight: 26, "& .MuiCheckbox-root": { p: 0.5 }, "& .MuiFormControlLabel-label": { fontSize: "0.68rem", lineHeight: 1.25 } }}
                               />
                             </div>
@@ -4247,74 +4243,152 @@ export function MngWellDashboard() {
               <div className="space-y-6">
                 <div>
                   <h1 className="text-2xl font-bold text-[#071A42]">
-                    Renewal Guidance (India)
+                    {t("Renewal Guidance (India)")}
                   </h1>
-                  <p className="text-sm text-[#747B89]">
-                    Step-by-step checklists with links to official Indian
-                    government portals and visible update dates.
-                  </p>
+                  <p className="text-sm text-[#747B89]">{t("Step-by-step checklists with links to official Indian\n                    government portals and visible update dates.")}</p>
                 </div>
 
                 <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-                  {renewalGuides.map((guide) => (
-                    <Paper
-                      key={guide.id}
-                      elevation={0}
-                      sx={{
-                        border: "1px solid #E7EAF0",
-                        borderRadius: 3,
-                        backgroundColor: "#FFFFFF",
-                        p: { xs: 2.25, sm: 2.75 },
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "flex-start",
-                      }}
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h2 className="text-base font-bold text-[#071A42]">
-                            {guide.title}
-                          </h2>
-                          <Chip
-                            label={`Updated ${guide.lastUpdated}`}
-                            size="small"
-                            sx={{
-                              backgroundColor: "#EEF3FF",
-                              color: "#1557E8",
-                              fontWeight: 600,
-                              fontSize: "0.7rem",
-                            }}
-                          />
+                  {renewalGuides.map((guide) => {
+                    const govSteps =
+                      Array.isArray(guide.governmentSteps) && guide.governmentSteps.length > 0
+                        ? guide.governmentSteps
+                        : (guide.steps || []).map((step) =>
+                            typeof step === "string" ? { text: step, mandatory: true } : step
+                          );
+                    const mngActions = Array.isArray(guide.mngwellActions)
+                      ? guide.mngwellActions
+                      : [];
+                    const condRules = Array.isArray(guide.conditionalRequirements)
+                      ? guide.conditionalRequirements
+                      : [];
+
+                    return (
+                      <Paper
+                        key={guide.id}
+                        elevation={0}
+                        sx={{
+                          border: "1px solid #E7EAF0",
+                          borderRadius: 3,
+                          backgroundColor: "#FFFFFF",
+                          p: { xs: 2.25, sm: 2.75 },
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h2 className="text-base font-bold text-[#071A42]">
+                              {t(guide.title)}
+                            </h2>
+                            <Chip
+                              label={
+                                guide.lastUpdated && guide.lastUpdated !== "Not verified"
+                                  ? `${t("Verified")} ${guide.lastUpdated}`
+                                  : t("Verification Pending")
+                              }
+                              size="small"
+                              sx={{
+                                backgroundColor: "#EEF3FF",
+                                color: "#1557E8",
+                                fontWeight: 600,
+                                fontSize: "0.7rem",
+                              }}
+                            />
+                          </div>
+                          <p className="mt-1 text-xs text-[#52627D]">
+                            <span className="font-semibold text-[#071A42]">{t("Official Source:")}</span>{" "}
+                            {guide.authority}
+                          </p>
+                          {guide.jurisdiction && (
+                            <p className="mt-0.5 text-xs text-[#747B89]">
+                              <span className="font-semibold text-[#52627D]">{t("Jurisdiction:")}</span>{" "}
+                              {t(guide.jurisdiction)}
+                            </p>
+                          )}
+
+                          <p className="mt-4 text-[11px] font-bold uppercase tracking-wider text-[#1557E8]">{t("Official / Government Procedures")}</p>
+                          <ol className="mt-2 space-y-2.5 text-sm leading-relaxed text-[#303847]">
+                            {govSteps.map((step, idx) => (
+                              <li key={`${guide.id}-step-${idx}`} className="flex items-start gap-2.5">
+                                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#EEF3FF] font-mono text-[11px] font-bold text-[#1557E8]">
+                                  {idx + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <span
+                                    className={`mr-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                      step.mandatory === false
+                                        ? "bg-[#FFF7E6] text-[#9A5B00]"
+                                        : "bg-[#E8F0FF] text-[#1557E8]"
+                                    }`}
+                                  >
+                                    {step.mandatory === false
+                                      ? step.condition
+                                        ? t("Conditional")
+                                        : t("Optional")
+                                      : t("Mandatory")}
+                                  </span>
+                                  <span>{t(step.text)}</span>
+                                  {step.condition && (
+                                    <p className="mt-0.5 text-xs text-[#747B89]">{t("When applicable:")} {t(step.condition)}
+                                    </p>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ol>
+
+                          {condRules.length > 0 && (
+                            <div className="mt-4 rounded-xl border border-[#F0E4CC] bg-[#FFFBF2] p-3">
+                              <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A5B00]">{t("Conditional Requirements & Timing Notes")}</p>
+                              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-[#5F4B26]">
+                                {condRules.map((rule) => (
+                                  <li key={rule}>{t(rule)}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {mngActions.length > 0 && (
+                            <div className="mt-3.5 rounded-xl border border-[#E7EAF0] bg-[#F8FAFC] p-3">
+                              <p className="text-[11px] font-bold uppercase tracking-wider text-[#52627D]">{t("MngWell Actions (Vault Management — Not an Official Requirement)")}</p>
+                              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-[#52627D]">
+                                {mngActions.map((act) => (
+                                  <li key={act}>{t(act)}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                         </div>
-                        <p className="mt-1 text-xs text-[#747B89]">
-                          Official source: {guide.authority}
-                        </p>
 
-                        <ol className="mt-4 space-y-3 text-sm leading-relaxed text-[#303847]">
-                          {guide.steps.map((step, idx) => (
-                            <li key={step} className="flex items-start gap-2.5">
-                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#EEF3FF] font-mono text-[11px] font-bold text-[#1557E8]">
-                                {idx + 1}
-                              </span>
-                              <span>{step}</span>
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-
-                      <div className="mt-5 border-t border-[#E7EAF0] pt-3.5">
-                        <a
-                          href={guide.officialUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1557E8] hover:underline"
-                        >
-                          Open official portal
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      </div>
-                    </Paper>
-                  ))}
+                        <div className="mt-5 flex flex-wrap items-center gap-4 border-t border-[#E7EAF0] pt-3.5">
+                          {guide.officialUrl && (
+                            <a
+                              href={guide.officialUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1557E8] hover:underline"
+                            >{t("Open official portal")}<ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                          {Array.isArray(guide.additionalSources) &&
+                            guide.additionalSources.map((src) => (
+                              <a
+                                key={src.url}
+                                href={src.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#52627D] hover:text-[#1557E8] hover:underline"
+                              >
+                                {src.label}
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ))}
+                        </div>
+                      </Paper>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -4325,13 +4399,9 @@ export function MngWellDashboard() {
             {activeTab === "plans" && (
               <div className="mx-auto max-w-5xl space-y-5">
                 <div className="border-b border-[#E7EAF0] pb-4">
-                  <h1 className="text-2xl font-bold text-[#071A42]">
-                    Plans &amp; Invoices
-                  </h1>
+                  <h1 className="text-2xl font-bold text-[#071A42]">{t("Plans & Invoices")}</h1>
                   <p className="text-sm text-[#747B89]">
-                    Compare Free and Premium features and view your invoice
-                    delivery status.
-                  </p>
+                    {t("Compare Free and Premium features and view your invoice")} {t("delivery status.")}</p>
                 </div>
 
                 {planNotice && (
@@ -4340,7 +4410,7 @@ export function MngWellDashboard() {
                     onClose={() => setPlanNotice(null)}
                     sx={{ borderRadius: 2.5 }}
                   >
-                    {planNotice.text}
+                    {t(planNotice.text)}
                   </Alert>
                 )}
 
@@ -4376,11 +4446,11 @@ export function MngWellDashboard() {
                                 isPremium ? "text-[#8AB4FF]" : "text-[#1557E8]"
                               }`}
                             >
-                              {plan.badge}
+                              {t(plan.badge)}
                             </span>
                             {isActive && (
                               <Chip
-                                label="Active"
+                                label={t("Active")}
                                 size="small"
                                 sx={{
                                   backgroundColor: "#1557E8",
@@ -4392,21 +4462,21 @@ export function MngWellDashboard() {
                             )}
                           </div>
                           <h2 className="mt-2 text-2xl font-bold">
-                            {plan.name}
+                            {t(plan.name)}
                           </h2>
                           <p
                             className={`mt-1 text-xs font-semibold ${
                               isPremium ? "text-slate-300" : "text-[#747B89]"
                             }`}
                           >
-                            {planPriceLabel}
+                            {t(planPriceLabel)}
                           </p>
                           <p
                             className={`mt-3 text-sm ${
                               isPremium ? "text-slate-300" : "text-[#747B89]"
                             }`}
                           >
-                            {plan.summary}
+                            {t(plan.summary)}
                           </p>
 
                           <ul className="mt-4 space-y-3 text-sm leading-relaxed">
@@ -4427,7 +4497,7 @@ export function MngWellDashboard() {
                                       : "text-[#1557E8]"
                                   }`}
                                 />
-                                <span>{feat}</span>
+                                <span>{t(feat)}</span>
                               </li>
                             ))}
                           </ul>
@@ -4482,7 +4552,7 @@ export function MngWellDashboard() {
                             ? "Updating..."
                             : isPremium
                             ? "Pay & Activate Premium"
-                            : `Select ${plan.name}`}
+                            : `${t("Select")} ${t(plan.name)}`}
                         </Button>
                       </Paper>
                     );
@@ -4501,16 +4571,11 @@ export function MngWellDashboard() {
                 >
                   <div className="flex items-center gap-2">
                     <Receipt className="h-5 w-5 text-[#1557E8]" />
-                    <h2 className="text-base font-bold text-[#071A42]">
-                      Invoices &amp; Delivery Record
-                    </h2>
+                    <h2 className="text-base font-bold text-[#071A42]">{t("Invoices & Delivery Record")}</h2>
                   </div>
 
                   {invoices.length === 0 ? (
-                    <p className="mt-3 text-xs text-[#747B89]">
-                      No invoices have been issued to your account yet. New
-                      invoices from MngWell will appear here.
-                    </p>
+                    <p className="mt-3 text-xs text-[#747B89]">{t("No invoices have been issued to your account yet. New\n                      invoices from MngWell will appear here.")}</p>
                   ) : (
                     <div className="mt-4 space-y-2.5">
                       {invoices.map((inv) => {
@@ -4518,7 +4583,7 @@ export function MngWellDashboard() {
                         const invNumber = inv.invoiceNumber || invId;
                         const invDescription = inv.description || inv.service || (inv.planId === "premium" ? "Premium Plan" : "Free Plan");
                         const invDate = inv.invoiceDate || inv.date || inv.createdAt;
-                        const invDueDate = inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : null;
+                        const invDueDate = inv.dueDate ? new Date(inv.dueDate).toLocaleDateString(uiLocale) : null;
                         const invAmount = new Intl.NumberFormat("en-IN", {
                           style: "currency",
                           currency: inv.currency || "INR",
@@ -4539,13 +4604,13 @@ export function MngWellDashboard() {
                                 {invDescription}
                               </p>
                               <p className="mt-1 text-[#747B89]">
-                                {invDate ? `Issued ${new Date(invDate).toLocaleDateString()}` : "Invoice"}
-                                {invDueDate ? ` · Due ${invDueDate}` : ""}
-                                {` · ${invAmount} · Delivery: ${invDelivery === "sent" ? "Sent" : "Not emailed"}`}
+                                {invDate ? `${t("Issued")} ${new Date(invDate).toLocaleDateString(uiLocale)}` : t("Invoice")}
+                                {invDueDate ? ` · ${t("Due")} ${invDueDate}` : ""}
+                                {` · ${invAmount} · `}{t("Delivery:")} {t(invDelivery === "sent" ? "Sent" : "Not emailed")}
                               </p>
                             </div>
                             <Chip
-                              label={invStatus}
+                              label={t(invStatus)}
                               size="small"
                               sx={{
                                 backgroundColor: "#EEF3FF",
@@ -4573,12 +4638,10 @@ export function MngWellDashboard() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <ShieldCheck className="h-5 w-5 text-[#1557E8]" />
-                        <h2 className="text-base font-bold text-[#071A42]">
-                          Admin: Manage User Invoices
-                        </h2>
+                        <h2 className="text-base font-bold text-[#071A42]">{t("Admin: Manage User Invoices")}</h2>
                       </div>
                       <Chip
-                        label="Admin Only"
+                        label={t("Admin Only")}
                         size="small"
                         sx={{
                           backgroundColor: "#071A42",
@@ -4589,9 +4652,7 @@ export function MngWellDashboard() {
                       />
                     </div>
                     {adminInvoices.length === 0 ? (
-                      <p className="mt-3 text-xs text-[#747B89]">
-                        No user invoice requests in MongoDB yet.
-                      </p>
+                      <p className="mt-3 text-xs text-[#747B89]">{t("No user invoice requests in MongoDB yet.")}</p>
                     ) : (
                       <div className="mt-4 space-y-2.5">
                         {adminInvoices.map((inv) => {
@@ -4603,10 +4664,9 @@ export function MngWellDashboard() {
                             >
                               <div>
                                 <p className="font-bold text-[#071A42]">
-                                  {inv.userId?.name || "User"} ({inv.userId?.email}) • {inv.planId}
+                                  {inv.userId?.name || "User"}{t("(")}{inv.userId?.email}{t(") •")}{inv.planId}
                                 </p>
-                                <p className="mt-0.5 text-[#747B89]">
-                                  Payment: {inv.paymentStatus} • Delivery: {inv.deliveryStatus}
+                                <p className="mt-0.5 text-[#747B89]">{t("Payment:")} {inv.paymentStatus} {t("• Delivery:")} {inv.deliveryStatus}
                                 </p>
                               </div>
                               {inv.paymentStatus !== "confirmed" && (
@@ -4644,9 +4704,7 @@ export function MngWellDashboard() {
                                     fontSize: "0.72rem",
                                     fontWeight: 600,
                                   }}
-                                >
-                                  Confirm &amp; Send Invoice
-                                </Button>
+                                >{t("Confirm & Send Invoice")}</Button>
                               )}
                             </div>
                           );
@@ -4703,20 +4761,16 @@ export function MngWellDashboard() {
         maxWidth="xs"
       >
         <form onSubmit={handleCreateFolder}>
-          <DialogTitle sx={{ color: "#071A42", fontWeight: 700 }}>
-            Add a folder
-          </DialogTitle>
+          <DialogTitle sx={{ color: "#071A42", fontWeight: 700 }}>{t("Add a folder")}</DialogTitle>
           <DialogContent sx={{ display: "grid", gap: 1.5, pt: "8px !important" }}>
-            <p className="text-sm text-[#747B89]">
-              Choose a name that helps you find your documents.
-            </p>
+            <p className="text-sm text-[#747B89]">{t("Choose a name that helps you find your documents.")}</p>
             <TextField
               id="new-folder-name"
               autoFocus
               size="small"
               fullWidth
-              label="Folder name"
-              placeholder="e.g. Home & Property"
+              label={t("Folder name")}
+              placeholder={t("e.g. Home & Property")}
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
             />
@@ -4725,34 +4779,28 @@ export function MngWellDashboard() {
                 select
                 size="small"
                 fullWidth
-                label="Folder type"
+                label={t("Folder type")}
                 value={newFolderScope}
                 onChange={(e) => setNewFolderScope(e.target.value)}
               >
-                <MenuItem value="personal">Personal folder</MenuItem>
-                <MenuItem value="family">Family group folder</MenuItem>
+                <MenuItem value="personal">{t("Personal folder")}</MenuItem>
+                <MenuItem value="family">{t("Family group folder")}</MenuItem>
               </TextField>
             )}
-            {folderError && <Alert severity="warning">{folderError}</Alert>}
+            {folderError && <Alert severity="warning">{t(folderError)}</Alert>}
             {currentPlan.folderCountLimit !== null && (
-              <p className="text-xs text-[#747B89]">
-                Your {currentPlan.name} includes up to {currentPlan.folderCountLimit} folders.
-              </p>
+              <p className="text-xs text-[#747B89]">{t("Your")} {currentPlan.name} {t("includes up to")} {currentPlan.folderCountLimit} {t("folders.")}</p>
             )}
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
-            <Button onClick={() => setNewFolderOpen(false)} sx={cancelActionSx}>
-              Cancel
-            </Button>
+            <Button onClick={() => setNewFolderOpen(false)} sx={cancelActionSx}>{t("Cancel")}</Button>
             <Button
               type="submit"
               variant="contained"
               disableElevation
               startIcon={<Plus className="h-4 w-4" />}
               sx={{ backgroundColor: "#1557E8", textTransform: "none", borderRadius: 2 }}
-            >
-              Create folder
-            </Button>
+            >{t("Create folder")}</Button>
           </DialogActions>
         </form>
       </Dialog>
@@ -4789,10 +4837,7 @@ export function MngWellDashboard() {
         {uploadStep === "pick" && (
           <>
             <DialogContent sx={{ display: "grid", gap: 2, pt: 1 }}>
-              <p className="text-xs leading-relaxed text-[#747B89]">
-                Choose a file from your device or take a photo. Nothing is saved
-                until you review the details.
-              </p>
+              <p className="text-xs leading-relaxed text-[#747B89]">{t("Choose a file from your device or take a photo. Nothing is saved\n                until you review the details.")}</p>
 
               <div className="flex items-center gap-4 rounded-2xl border border-[#C9D9FF] bg-[#F3F7FF] p-4 sm:p-5">
                 <div className="relative flex h-16 w-14 shrink-0 items-center justify-center rounded-xl border border-[#DCE6FA] bg-white shadow-sm">
@@ -4802,10 +4847,8 @@ export function MngWellDashboard() {
                   </span>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#123B89]">For the best scan, use a clear image</p>
-                  <p className="mt-1 text-xs leading-relaxed text-[#42536F]">
-                    Keep the whole document in frame, use good lighting, and make sure the text is sharp and free of glare. We mark anything unreadable as Not found for you to review.
-                  </p>
+                  <p className="text-sm font-bold text-[#123B89]">{t("For the best scan, use a clear image")}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[#42536F]">{t("Keep the whole document in frame, use good lighting, and make sure the text is sharp and free of glare. We mark anything unreadable as Not found for you to review.")}</p>
                 </div>
               </div>
 
@@ -4814,12 +4857,8 @@ export function MngWellDashboard() {
                   <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]">
                     <UploadCloud className="h-6 w-6" />
                   </span>
-                  <span className="mt-3 text-sm font-bold text-[#071A42]">
-                    Choose a File
-                  </span>
-                  <span className="mt-1 text-xs text-[#747B89]">
-                    PDF, JPG, or PNG
-                  </span>
+                  <span className="mt-3 text-sm font-bold text-[#071A42]">{t("Choose a File")}</span>
+                  <span className="mt-1 text-xs text-[#747B89]">{t("PDF, JPG, or PNG")}</span>
                   <input
                     type="file"
                     accept=".pdf,image/*"
@@ -4832,12 +4871,8 @@ export function MngWellDashboard() {
                   <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]">
                     <Camera className="h-6 w-6" />
                   </span>
-                  <span className="mt-3 text-sm font-bold text-[#071A42]">
-                    Take a Photo
-                  </span>
-                  <span className="mt-1 text-xs text-[#747B89]">
-                    Use device camera
-                  </span>
+                  <span className="mt-3 text-sm font-bold text-[#071A42]">{t("Take a Photo")}</span>
+                  <span className="mt-1 text-xs text-[#747B89]">{t("Use device camera")}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -4853,9 +4888,7 @@ export function MngWellDashboard() {
                 onClick={handleCloseUpload}
                 variant="outlined"
                 sx={cancelActionSx}
-              >
-                Cancel
-              </Button>
+              >{t("Cancel")}</Button>
             </DialogActions>
           </>
         )}
@@ -4879,9 +4912,7 @@ export function MngWellDashboard() {
                 onClick={handleCloseUpload}
                 variant="outlined"
                 sx={cancelActionSx}
-              >
-                Cancel
-              </Button>
+              >{t("Cancel")}</Button>
             </DialogActions>
           </>
         )}
@@ -4890,34 +4921,29 @@ export function MngWellDashboard() {
           <form onSubmit={handleSaveUpload} className="min-w-0 w-full">
             <DialogContent sx={{ display: "grid", gap: 2, pt: 1, maxHeight: "70vh", overflowY: "auto", overflowX: "hidden", minWidth: 0, boxSizing: "border-box", "& > *": { minWidth: 0, maxWidth: "100%" } }}>
               <div className="flex items-center justify-between rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] px-3.5 py-2.5 text-xs">
-                <span className="truncate font-semibold text-[#071A42]">
-                  File: {uploadFile?.name}
+                <span className="truncate font-semibold text-[#071A42]">{t("File:")} {uploadFile?.name}
                 </span>
                 <button
                   type="button"
                   onClick={resetUploadState}
                   className="shrink-0 font-semibold text-[#1557E8] hover:underline"
-                >
-                  Change file
-                </button>
+                >{t("Change file")}</button>
               </div>
 
               <div className="grid min-w-0 w-full grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-start">
                 <section className="min-w-0">
-                  <h3 className="mb-2 text-sm font-semibold text-[#071A42]">Uploaded document</h3>
+                  <h3 className="mb-2 text-sm font-semibold text-[#071A42]">{t("Uploaded document")}</h3>
                   {uploadFile?.type === "application/pdf" || uploadFile?.name?.toLowerCase().endsWith(".pdf") ? (
-                    <iframe title="Uploaded PDF preview" src={uploadPreviewUrl} className="h-[48vh] min-h-72 w-full rounded-xl border border-[#D6E0F5]" />
+                    <iframe title={t("Uploaded PDF preview")} src={uploadPreviewUrl} className="h-[48vh] min-h-72 w-full rounded-xl border border-[#D6E0F5]" />
                   ) : uploadPreviewUrl ? (
                     <img src={uploadPreviewUrl} alt="Uploaded document preview" className="max-h-[55vh] w-full rounded-xl border border-[#D6E0F5] bg-[#F8F9FC] object-contain" />
-                  ) : <p className="rounded-xl border border-dashed p-6 text-sm text-[#747B89]">Preview unavailable for this file.</p>}
+                  ) : <p className="rounded-xl border border-dashed p-6 text-sm text-[#747B89]">{t("Preview unavailable for this file.")}</p>}
                 </section>
                 <section className="grid min-w-0 gap-3">
-                  <Alert severity="info" sx={{ borderRadius: 2, fontSize: "0.75rem" }}>
-                    Check the extracted details, add fields OCR missed, or remove fields you do not need. Changes stay pending until Save.
-                  </Alert>
+                  <Alert severity="info" sx={{ borderRadius: 2, fontSize: "0.75rem" }}>{t("Check the extracted details, add fields OCR missed, or remove fields you do not need. Changes stay pending until Save.")}</Alert>
 
               <TextField
-                label="Document name"
+                label={t("Document name")}
                 size="small"
                 fullWidth
                 required
@@ -4933,7 +4959,7 @@ export function MngWellDashboard() {
               <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                 <TextField
                   select
-                  label="Document type"
+                  label={t("Document type")}
                   size="small"
                   fullWidth
                   required
@@ -4953,9 +4979,7 @@ export function MngWellDashboard() {
                       : "Confirmed"
                   }
                 >
-                  <MenuItem value="" disabled>
-                    Select document type
-                  </MenuItem>
+                  <MenuItem value="" disabled>{t("Select document type")}</MenuItem>
                   {DOCUMENT_TYPES.map((t) => (
                     <MenuItem key={t} value={t}>
                       {t}
@@ -4965,7 +4989,7 @@ export function MngWellDashboard() {
 
                 <TextField
                   select
-                  label="Folder"
+                  label={t("Folder")}
                   size="small"
                   fullWidth
                   required={folders.length > 0}
@@ -4985,9 +5009,7 @@ export function MngWellDashboard() {
                       : "Selected"
                   }
                 >
-                  <MenuItem value="" disabled>
-                    Select folder
-                  </MenuItem>
+                  <MenuItem value="" disabled>{t("Select folder")}</MenuItem>
                   {folders.map((f) => (
                     <MenuItem key={f.id} value={f.id}>
                       {f.name}
@@ -4998,7 +5020,7 @@ export function MngWellDashboard() {
 
               {!uploadHiddenFields.includes("expiryDate") && <div className="flex items-start gap-2">
                 <TextField
-                  label="Expiry / validity date"
+                  label={t("Expiry / validity date")}
                   type="date"
                   size="small"
                   fullWidth
@@ -5017,17 +5039,17 @@ export function MngWellDashboard() {
                       : "Not found — optional; leave blank when absent"
                   }
                 />
-                <IconButton aria-label="Remove expiry date field" onClick={() => setUploadHiddenFields((prev) => [...prev, "expiryDate"])} size="small"><Trash2 className="h-4 w-4" /></IconButton>
+                <IconButton aria-label={t("Remove expiry date field")} onClick={() => setUploadHiddenFields((prev) => [...prev, "expiryDate"])} size="small"><Trash2 className="h-4 w-4" /></IconButton>
               </div>}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {[
-                  ["fullName", "Name"], ["dateOfBirth", "Date of birth"], ["age", "Age"],
+                  ["fullName", "Name"], ["careOf", "Care Of (C/O)"], ["dateOfBirth", "Date of birth"], ["age", "Age"],
                   ["address", "Address"], ["documentNumber", "Document number"], ["vehicleNumber", "Vehicle number"],
                 ].filter(([key]) => !uploadHiddenFields.includes(key) && ((DOC_TYPE_FIELDS[uploadType || "Other"] || []).includes(key) || uploadExtraFields.includes(key))).map(([key, label]) => {
                   const value = key === "fullName" ? uploadNameField : key === "address" ? uploadAddressField : uploadExtractedFields[key] ?? "";
                   return <div key={key} className="flex min-w-0 items-start gap-1">
-                    <TextField label={label} size="small" fullWidth value={value} type={key === "dateOfBirth" ? "date" : "text"} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={value !== "" && value != null ? "Extracted — review or edit" : "Not found"} onChange={(e) => {
+                    <TextField label={t(label)} size="small" fullWidth value={value} type={key === "dateOfBirth" ? "date" : "text"} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={value !== "" && value != null ? t("Extracted — review or edit") : t("Not found")} onChange={(e) => {
                       if (key === "fullName") setUploadNameField(e.target.value);
                       else if (key === "address") setUploadAddressField(e.target.value);
                       else if (key === "dateOfBirth") setUploadExtractedFields((prev) => ({ ...prev, dateOfBirth: e.target.value, age: calculateAgeFromDob(e.target.value) }));
@@ -5048,18 +5070,18 @@ export function MngWellDashboard() {
                     onChange={(e) => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, [item.isNaming ? "name" : "value"]: e.target.value } : item))}
                   />
                   {field.isNaming ? (
-                    <Button type="button" disabled={!field.name.trim()} onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ flexShrink: 0, minWidth: "max-content", whiteSpace: "nowrap", mt: 0.5, px: 1, textTransform: "none" }}>Continue</Button>
+                    <Button type="button" disabled={!field.name.trim()} onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ flexShrink: 0, minWidth: "max-content", whiteSpace: "nowrap", mt: 0.5, px: 1, textTransform: "none" }}>{t("Continue")}</Button>
                   ) : (
-                    <Button type="button" variant="outlined" onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ flexShrink: 0, minWidth: "max-content", whiteSpace: "nowrap", mt: 0.5, px: 1, textTransform: "none", color: "#123B9B", borderColor: "#AFC4F5", backgroundColor: "#F1F5FF", "&:hover, &:focus-visible": { color: "#FFFFFF !important", borderColor: "#1557E8 !important", backgroundColor: "#1557E8 !important" } }}>Edit name</Button>
+                    <Button type="button" variant="outlined" onClick={() => setUploadCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ flexShrink: 0, minWidth: "max-content", whiteSpace: "nowrap", mt: 0.5, px: 1, textTransform: "none", color: "#123B9B", borderColor: "#AFC4F5", backgroundColor: "#F1F5FF", "&:hover, &:focus-visible": { color: "#FFFFFF !important", borderColor: "#1557E8 !important", backgroundColor: "#1557E8 !important" } }}>{t("Edit name")}</Button>
                   )}
-                  <IconButton aria-label="Delete custom field" onClick={() => setUploadCustomFields((prev) => prev.filter((item) => item.id !== field.id))} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton>
+                  <IconButton aria-label={t("Delete custom field")} onClick={() => setUploadCustomFields((prev) => prev.filter((item) => item.id !== field.id))} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton>
                 </div>)}
               </div>
-              <Button type="button" variant="outlined" onClick={() => setUploadCustomFields((prev) => [...prev, { id: `custom-${Date.now()}-${prev.length}`, name: "", value: "", isNaming: true }])} sx={{ justifySelf: "start", textTransform: "none" }}>Add field</Button>
+              <Button type="button" variant="outlined" onClick={() => setUploadCustomFields((prev) => [...prev, { id: `custom-${Date.now()}-${prev.length}`, name: "", value: "", isNaming: true }])} sx={{ justifySelf: "start", textTransform: "none" }}>{t("Add field")}</Button>
               </section>
             </div>
 
-              {uploadError && <Alert severity="error">{uploadError}</Alert>}
+              {uploadError && <Alert severity="error">{t(uploadError)}</Alert>}
             </DialogContent>
             <DialogActions sx={{ px: 3, pb: 2.5 }}>
               <Button
@@ -5067,9 +5089,7 @@ export function MngWellDashboard() {
                 disabled={uploadSaving}
                 variant="outlined"
                 sx={cancelActionSx}
-              >
-                Cancel
-              </Button>
+              >{t("Cancel")}</Button>
               <Button
                 type="submit"
                 variant="contained"
@@ -5093,32 +5113,32 @@ export function MngWellDashboard() {
         {detailDoc && <DialogContent sx={{ maxHeight: "68vh", overflowY: "auto" }}>
           <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
             <section className="min-w-0">
-              <h3 className="mb-2 text-sm font-semibold text-[#071A42]">Document preview</h3>
-              {detailDoc.fileUrl ? (detailDoc.fileName?.toLowerCase().endsWith(".pdf") ? <iframe title={`Preview of ${detailDoc.title}`} src={detailDoc.fileUrl} className="h-[60vh] min-h-80 w-full rounded-xl border border-[#E7EAF0]" /> : <img src={detailDoc.fileUrl} alt={`Preview of ${detailDoc.title}`} className="max-h-[60vh] w-full rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] object-contain" />) : <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#D6E0F5] bg-[#F8F9FC] text-sm text-[#747B89]">No file preview is available.</div>}
+              <h3 className="mb-2 text-sm font-semibold text-[#071A42]">{t("Document preview")}</h3>
+              {detailDoc.fileUrl ? (detailDoc.fileName?.toLowerCase().endsWith(".pdf") ? <iframe title={`Preview of ${detailDoc.title}`} src={detailDoc.fileUrl} className="h-[60vh] min-h-80 w-full rounded-xl border border-[#E7EAF0]" /> : <img src={detailDoc.fileUrl} alt={`Preview of ${detailDoc.title}`} className="max-h-[60vh] w-full rounded-xl border border-[#E7EAF0] bg-[#F8F9FC] object-contain" />) : <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[#D6E0F5] bg-[#F8F9FC] text-sm text-[#747B89]">{t("No file preview is available.")}</div>}
             </section>
             <section className="space-y-2">
-              <h3 className="text-sm font-semibold text-[#071A42]">Extracted details</h3>
+              <h3 className="text-sm font-semibold text-[#071A42]">{t("Extracted details")}</h3>
               <div className="grid grid-cols-1 gap-x-2 gap-y-1 sm:grid-cols-2">
-              <TextField className="sm:col-span-2" label="File name" size="small" fullWidth value={detailTitle} onChange={(e) => setDetailTitle(e.target.value)} helperText="Rename this file" />
-              <TextField className="sm:col-span-2" label="Expiry / validity date" type="date" size="small" fullWidth value={detailExpiry} slotProps={{ inputLabel: { shrink: true } }} helperText={detailExpiry ? "Review or edit" : "Not found"} onChange={(e) => setDetailExpiry(e.target.value)} />
-              {[["fullName", "Name"], ["dateOfBirth", "Date of birth"], ["age", "Age"], ["address", "Address"], ["documentNumber", "Document number"], ["vehicleNumber", "Vehicle number"]].filter(([key]) => !detailHiddenFields.includes(key)).map(([key, label]) => {
+              <TextField className="sm:col-span-2" label={t("File name")} size="small" fullWidth value={detailTitle} onChange={(e) => setDetailTitle(e.target.value)} helperText={t("Rename this file")} />
+              <TextField className="sm:col-span-2" label={t("Expiry / validity date")} type="date" size="small" fullWidth value={detailExpiry} slotProps={{ inputLabel: { shrink: true } }} helperText={detailExpiry ? "Review or edit" : "Not found"} onChange={(e) => setDetailExpiry(e.target.value)} />
+              {[["fullName", "Name"], ["careOf", "Care Of (C/O)"], ["dateOfBirth", "Date of birth"], ["age", "Age"], ["address", "Address"], ["documentNumber", "Document number"], ["vehicleNumber", "Vehicle number"]].filter(([key]) => !detailHiddenFields.includes(key)).map(([key, label]) => {
                 const value = key === "age" ? calculateAgeFromDob(detailFields.dateOfBirth) ?? "" : detailFields[key] || "";
-                return <div key={key} className="flex min-w-0 items-start gap-1"><TextField label={label} type={key === "dateOfBirth" ? "date" : "text"} size="small" fullWidth value={value} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={value !== "" ? "Review or edit" : "Not found"} onChange={(e) => key !== "age" && setDetailFields((prev) => ({ ...prev, [key]: e.target.value }))} /><IconButton aria-label={`Delete ${label} field`} onClick={() => { setDetailHiddenFields((prev) => [...prev, key]); setDetailFields((prev) => ({ ...prev, [key]: "" })); }} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton></div>;
+                return <div key={key} className="flex min-w-0 items-start gap-1"><TextField label={t(label)} type={key === "dateOfBirth" ? "date" : "text"} size="small" fullWidth value={value} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={value !== "" ? t("Review or edit") : t("Not found")} onChange={(e) => key !== "age" && setDetailFields((prev) => ({ ...prev, [key]: e.target.value }))} /><IconButton aria-label={`Delete ${label} field`} onClick={() => { setDetailHiddenFields((prev) => [...prev, key]); setDetailFields((prev) => ({ ...prev, [key]: "" })); }} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton></div>;
               })}
               {detailCustomFields.map((field, index) => <div key={field.id} className="col-span-full flex min-w-0 items-start gap-1">
                 <TextField sx={{ minWidth: 0, flex: 1 }} label={field.isNaming ? "Field name" : field.name} size="small" fullWidth value={field.isNaming ? field.name : field.value} placeholder={field.isNaming ? "Enter detail name" : "Enter value"} onChange={(e) => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, [item.isNaming ? "name" : "value"]: e.target.value } : item))} />
-                {field.isNaming ? <Button size="small" disabled={!field.name.trim()} onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ flexShrink: 0, minWidth: "max-content", whiteSpace: "nowrap", mt: 0.5, px: 1, textTransform: "none" }}>Continue</Button> : <Button size="small" variant="outlined" onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ flexShrink: 0, minWidth: "max-content", whiteSpace: "nowrap", mt: 0.5, px: 1, textTransform: "none", color: "#123B9B", borderColor: "#AFC4F5", backgroundColor: "#F1F5FF", "&:hover, &:focus-visible": { color: "#FFFFFF !important", borderColor: "#1557E8 !important", backgroundColor: "#1557E8 !important" } }}>Edit name</Button>}
-                <IconButton aria-label="Delete detail field" onClick={() => setDetailCustomFields((prev) => prev.filter((item) => item.id !== field.id))} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton>
+                {field.isNaming ? <Button size="small" disabled={!field.name.trim()} onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: false } : item))} sx={{ flexShrink: 0, minWidth: "max-content", whiteSpace: "nowrap", mt: 0.5, px: 1, textTransform: "none" }}>{t("Continue")}</Button> : <Button size="small" variant="outlined" onClick={() => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, isNaming: true } : item))} sx={{ flexShrink: 0, minWidth: "max-content", whiteSpace: "nowrap", mt: 0.5, px: 1, textTransform: "none", color: "#123B9B", borderColor: "#AFC4F5", backgroundColor: "#F1F5FF", "&:hover, &:focus-visible": { color: "#FFFFFF !important", borderColor: "#1557E8 !important", backgroundColor: "#1557E8 !important" } }}>{t("Edit name")}</Button>}
+                <IconButton aria-label={t("Delete detail field")} onClick={() => setDetailCustomFields((prev) => prev.filter((item) => item.id !== field.id))} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton>
               </div>)}
-              <Button className="sm:col-span-2" variant="outlined" onClick={() => setDetailCustomFields((prev) => [...prev, { id: `detail-${Date.now()}-${prev.length}`, name: "", value: "", isNaming: true }])} startIcon={<Plus className="h-4 w-4" />} sx={{ justifySelf: "start", textTransform: "none" }}>Add field</Button>
-              {detailError && <Alert className="sm:col-span-2" severity="error">{detailError}</Alert>}
+              <Button className="sm:col-span-2" variant="outlined" onClick={() => setDetailCustomFields((prev) => [...prev, { id: `detail-${Date.now()}-${prev.length}`, name: "", value: "", isNaming: true }])} startIcon={<Plus className="h-4 w-4" />} sx={{ justifySelf: "start", textTransform: "none" }}>{t("Add field")}</Button>
+              {detailError && <Alert className="sm:col-span-2" severity="error">{t(detailError)}</Alert>}
               </div>
             </section>
           </div>
         </DialogContent>}
         <DialogActions sx={{ px: { xs: 1.5, sm: 3 }, pb: 2.5, gap: { xs: 0.5, sm: 1 }, flexWrap: "wrap", justifyContent: "space-between" }}>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button color="error" onClick={() => setDocumentDeleteTarget(detailDoc)} disabled={detailSaving} startIcon={<Trash2 className="h-4 w-4" />} sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>Delete document</Button>
+            <Button color="error" onClick={() => setDocumentDeleteTarget(detailDoc)} disabled={detailSaving} startIcon={<Trash2 className="h-4 w-4" />} sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>{t("Delete document")}</Button>
             {isWarrantyEligibleDoc(detailDoc) ? (
               <Button
                 variant="outlined"
@@ -5131,11 +5151,11 @@ export function MngWellDashboard() {
                 startIcon={<ShieldCheck className="h-4 w-4" />}
                 sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 1, sm: 1.5 }, whiteSpace: "nowrap", textTransform: "none", fontWeight: 600, color: "#1557E8", borderColor: "#AFC4F5", backgroundColor: "#EEF3FF", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}
               >
-                Start Warranty Claim
+                {t("Start Warranty Claim")}
               </Button>
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-0.5 sm:gap-2"><Button onClick={() => setDetailDoc(null)} disabled={detailSaving} sx={{ minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>Close</Button><Button variant="contained" onClick={handleSaveDocumentDetails} disabled={detailSaving} disableElevation sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 1, sm: 2 }, whiteSpace: "nowrap", backgroundColor: "#1557E8", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>{detailSaving ? "Saving…" : "Save changes"}</Button></div>
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-2"><Button onClick={() => setDetailDoc(null)} disabled={detailSaving} sx={{ minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>{t("Close")}</Button><Button variant="contained" onClick={handleSaveDocumentDetails} disabled={detailSaving} disableElevation sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 1, sm: 2 }, whiteSpace: "nowrap", backgroundColor: "#1557E8", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>{detailSaving ? `${t("Saving")}…` : t("Save changes")}</Button></div>
         </DialogActions>
       </Dialog>
 
@@ -5157,34 +5177,32 @@ export function MngWellDashboard() {
       />
 
       <Dialog disableScrollLock open={Boolean(documentDeleteTarget)} onClose={() => !documentDeleting && setDocumentDeleteTarget(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Delete document?</DialogTitle>
-        <DialogContent><p className="text-sm leading-relaxed text-[#536078]">This permanently removes <strong>{documentDeleteTarget?.title}</strong> and its stored file.</p></DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setDocumentDeleteTarget(null)} disabled={documentDeleting} variant="outlined" sx={cancelActionSx}>Cancel</Button><Button color="error" variant="contained" onClick={handleDeleteDocument} disabled={documentDeleting} disableElevation sx={{ textTransform: "none" }}>{documentDeleting ? "Deleting…" : "Delete document"}</Button></DialogActions>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>{t("Delete document?")}</DialogTitle>
+        <DialogContent><p className="text-sm leading-relaxed text-[#536078]">{t("This permanently removes")}<strong>{documentDeleteTarget?.title}</strong>{t("and its stored file.")}</p></DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setDocumentDeleteTarget(null)} disabled={documentDeleting} variant="outlined" sx={cancelActionSx}>{t("Cancel")}</Button><Button color="error" variant="contained" onClick={handleDeleteDocument} disabled={documentDeleting} disableElevation sx={{ textTransform: "none" }}>{documentDeleting ? "Deleting…" : "Delete document"}</Button></DialogActions>
       </Dialog>
 
       <Dialog disableScrollLock open={Boolean(renameFolderTarget)} onClose={() => !folderRenaming && setRenameFolderTarget(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Rename folder</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>{t("Rename folder")}</DialogTitle>
         <form onSubmit={handleRenameFolder}>
           <DialogContent sx={{ display: "grid", gap: 2 }}>
-            <TextField autoFocus fullWidth label="Folder name" value={renameFolderName} onChange={(e) => setRenameFolderName(e.target.value)} />
-            {renameFolderError && <Alert severity="error">{renameFolderError}</Alert>}
+            <TextField autoFocus fullWidth label={t("Folder name")} value={renameFolderName} onChange={(e) => setRenameFolderName(e.target.value)} />
+            {renameFolderError && <Alert severity="error">{t(renameFolderError)}</Alert>}
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
-            <Button type="button" onClick={() => setRenameFolderTarget(null)} disabled={folderRenaming} variant="outlined" sx={cancelActionSx}>Cancel</Button>
+            <Button type="button" onClick={() => setRenameFolderTarget(null)} disabled={folderRenaming} variant="outlined" sx={cancelActionSx}>{t("Cancel")}</Button>
             <Button type="submit" variant="contained" disabled={folderRenaming || !renameFolderName.trim()} disableElevation sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>{folderRenaming ? "Saving…" : "Save name"}</Button>
           </DialogActions>
         </form>
       </Dialog>
 
       <Dialog disableScrollLock open={Boolean(deleteFolderTarget)} onClose={() => !folderDeleting && setDeleteFolderTarget(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Remove folder?</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>{t("Remove folder?")}</DialogTitle>
         <DialogContent>
-          <p className="text-sm leading-relaxed text-[#536078]">
-            Removing <strong>{deleteFolderTarget?.name}</strong> also deletes all documents stored in it. This cannot be undone.
-          </p>
+          <p className="text-sm leading-relaxed text-[#536078]">{t("Removing")}<strong>{deleteFolderTarget?.name}</strong>{t("also deletes all documents stored in it. This cannot be undone.")}</p>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
-          <Button onClick={() => setDeleteFolderTarget(null)} disabled={folderDeleting} variant="outlined" sx={cancelActionSx}>Cancel</Button>
+          <Button onClick={() => setDeleteFolderTarget(null)} disabled={folderDeleting} variant="outlined" sx={cancelActionSx}>{t("Cancel")}</Button>
           <Button onClick={handleDeleteFolder} disabled={folderDeleting} color="error" variant="contained" disableElevation sx={{ textTransform: "none" }}>{folderDeleting ? "Removing…" : "Remove folder and documents"}</Button>
         </DialogActions>
       </Dialog>
@@ -5199,25 +5217,20 @@ export function MngWellDashboard() {
         fullWidth
         maxWidth="xs"
       >
-        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
-          Mark Renewed &amp; Archive Old Copy
-        </DialogTitle>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>{t("Mark Renewed & Archive Old Copy")}</DialogTitle>
         <form onSubmit={handleCompleteRenewal}>
           <DialogContent sx={{ display: "grid", gap: 2, pt: 1 }}>
-            <p className="text-xs text-[#747B89]">
-              Your old copy of{" "}
-              <strong className="text-[#071A42]">{renewDoc?.title}</strong> will
-              be moved to Archive and replaced with your renewed document.
-            </p>
+            <p className="text-xs text-[#747B89]">{t("Your old copy of")}{" "}
+              <strong className="text-[#071A42]">{renewDoc?.title}</strong>{t("will\n              be moved to Archive and replaced with your renewed document.")}</p>
             <TextField
-              label="Renewed document title"
+              label={t("Renewed document title")}
               size="small"
               fullWidth
               value={renewNewTitle}
               onChange={(e) => setRenewNewTitle(e.target.value)}
             />
             <TextField
-              label="New expiry date"
+              label={t("New expiry date")}
               type="date"
               size="small"
               fullWidth
@@ -5232,9 +5245,7 @@ export function MngWellDashboard() {
               onClick={() => setRenewDoc(null)}
               variant="outlined"
               sx={cancelActionSx}
-            >
-              Cancel
-            </Button>
+            >{t("Cancel")}</Button>
             <Button
               type="submit"
               variant="contained"
@@ -5244,9 +5255,7 @@ export function MngWellDashboard() {
                 textTransform: "none",
                 fontWeight: 600,
               }}
-            >
-              Save &amp; Archive Old
-            </Button>
+            >{t("Save & Archive Old")}</Button>
           </DialogActions>
         </form>
       </Dialog>
@@ -5270,21 +5279,20 @@ export function MngWellDashboard() {
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]">
               <Lock className="h-4.5 w-4.5" />
             </span>
-            <span>Verify Security Password</span>
+            <span>{t("Verify Security Password")}</span>
           </div>
         </DialogTitle>
         <form onSubmit={handleVerifyAiPasswordSubmit}>
           <DialogContent sx={{ display: "grid", gap: 2 }}>
             <p className="text-xs leading-relaxed text-[#536078]">
-              Enter your MngWell Security Password to start a{" "}
+              {aiVerifyReason === "expired"
+                ? "Your previous verified AI session has expired. "
+                : ""}{t("Enter your MngWell Security Password to start a")}{" "}
               <strong>
-                {Math.round(Number(securityStatus?.aiSessionDurationSeconds || 300) / 60)}-minute
-              </strong>{" "}
-              verified AI document session.
-            </p>
+                {Math.round(Number(securityStatus?.aiSessionDurationSeconds || 300) / 60)}{t("-minute")}</strong>{" "}{t("verified AI document session.")}</p>
             <TextField
               autoFocus
-              label="MngWell Security Password"
+              label={t("MngWell Security Password")}
               type="password"
               size="small"
               fullWidth
@@ -5292,7 +5300,7 @@ export function MngWellDashboard() {
               value={aiVerifyPassword}
               onChange={(e) => setAiVerifyPassword(e.target.value)}
             />
-            {aiVerifyError && <Alert severity="error">{aiVerifyError}</Alert>}
+            {aiVerifyError && <Alert severity="error">{t(aiVerifyError)}</Alert>}
             <button
               type="button"
               onClick={() => {
@@ -5301,9 +5309,7 @@ export function MngWellDashboard() {
                 setActiveTab("settings");
               }}
               className="justify-self-start text-xs font-semibold text-[#1557E8] hover:underline"
-            >
-              Forgot security password? Recover in Settings
-            </button>
+            >{t("Forgot security password? Recover in Settings")}</button>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button
@@ -5315,9 +5321,7 @@ export function MngWellDashboard() {
               disabled={aiVerifyLoading}
               variant="outlined"
               sx={cancelActionSx}
-            >
-              Cancel
-            </Button>
+            >{t("Cancel")}</Button>
             <Button
               type="submit"
               variant="contained"
@@ -5346,17 +5350,16 @@ export function MngWellDashboard() {
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
               <FolderLock className="h-4.5 w-4.5" />
             </span>
-            <span>Unlock Protected Folder</span>
+            <span>{t("Unlock Protected Folder")}</span>
           </div>
         </DialogTitle>
         <form onSubmit={handleUnlockFolderSubmit}>
           <DialogContent sx={{ display: "grid", gap: 2 }}>
             <p className="text-xs leading-relaxed text-[#536078]">
-              <strong>{unlockFolderTarget?.name}</strong> is password-protected. Enter your MngWell Security Password to unlock its documents for 10 minutes.
-            </p>
+              <strong>{unlockFolderTarget?.name}</strong>{t("is password-protected. Enter your MngWell Security Password to unlock its documents for 10 minutes.")}</p>
             <TextField
               autoFocus
-              label="MngWell Security Password"
+              label={t("MngWell Security Password")}
               type="password"
               size="small"
               fullWidth
@@ -5364,7 +5367,7 @@ export function MngWellDashboard() {
               value={unlockFolderPassword}
               onChange={(e) => setUnlockFolderPassword(e.target.value)}
             />
-            {unlockFolderError && <Alert severity="error">{unlockFolderError}</Alert>}
+            {unlockFolderError && <Alert severity="error">{t(unlockFolderError)}</Alert>}
             <button
               type="button"
               onClick={() => {
@@ -5372,9 +5375,7 @@ export function MngWellDashboard() {
                 setActiveTab("settings");
               }}
               className="justify-self-start text-xs font-semibold text-[#1557E8] hover:underline"
-            >
-              Forgot security password? Recover in Settings
-            </button>
+            >{t("Forgot security password? Recover in Settings")}</button>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button
@@ -5383,9 +5384,7 @@ export function MngWellDashboard() {
               disabled={unlockFolderLoading}
               variant="outlined"
               sx={cancelActionSx}
-            >
-              Cancel
-            </Button>
+            >{t("Cancel")}</Button>
             <Button
               type="submit"
               variant="contained"
@@ -5409,17 +5408,13 @@ export function MngWellDashboard() {
         maxWidth="xs"
         fullWidth
       >
-        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>
-          Disable Folder Protection?
-        </DialogTitle>
+        <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>{t("Disable Folder Protection?")}</DialogTitle>
         <form onSubmit={handleConfirmDisableProtection}>
           <DialogContent sx={{ display: "grid", gap: 2 }}>
-            <p className="text-xs leading-relaxed text-[#536078]">
-              Verify your MngWell Security Password to remove password protection from <strong>{unprotectFolderTarget?.name}</strong>.
-            </p>
+            <p className="text-xs leading-relaxed text-[#536078]">{t("Verify your MngWell Security Password to remove password protection from")}<strong>{unprotectFolderTarget?.name}</strong>{t(".")}</p>
             <TextField
               autoFocus
-              label="MngWell Security Password"
+              label={t("MngWell Security Password")}
               type="password"
               size="small"
               fullWidth
@@ -5427,7 +5422,7 @@ export function MngWellDashboard() {
               value={unprotectPassword}
               onChange={(e) => setUnprotectPassword(e.target.value)}
             />
-            {unprotectError && <Alert severity="error">{unprotectError}</Alert>}
+            {unprotectError && <Alert severity="error">{t(unprotectError)}</Alert>}
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2.5 }}>
             <Button
@@ -5436,9 +5431,7 @@ export function MngWellDashboard() {
               disabled={unprotectLoading}
               variant="outlined"
               sx={cancelActionSx}
-            >
-              Cancel
-            </Button>
+            >{t("Cancel")}</Button>
             <Button
               type="submit"
               color="error"
@@ -5473,13 +5466,10 @@ export function MngWellDashboard() {
                 setActiveTab("plans");
               }}
               sx={{ textTransform: "none", fontWeight: 700, whiteSpace: "nowrap" }}
-            >
-              View invoice
-            </Button>
+            >{t("View invoice")}</Button>
           }
           sx={{ width: "min(560px, calc(100vw - 24px))", alignItems: "center", fontWeight: 600 }}
-        >
-          New invoice received: {invoiceToast}
+        >{t("New invoice received:")} {invoiceToast}
         </Alert>
       </Snackbar>
 
@@ -5503,15 +5493,24 @@ export function MngWellDashboard() {
                 setActiveTab("notifications");
               }}
               sx={{ textTransform: "none", fontWeight: 700, whiteSpace: "nowrap" }}
-            >
-              View reminders
-            </Button>
+            >{t("View reminders")}</Button>
           }
           sx={{ width: "min(560px, calc(100vw - 24px))", alignItems: "center", fontWeight: 600 }}
-        >
-          Renewal reminder: {renewalToast}
+        >{t("Renewal reminder:")} {renewalToast}
         </Alert>
       </Snackbar>
+
+      {activeTab !== "assistant" && (
+        <button
+          type="button"
+          onClick={() => setActiveTab("assistant")}
+          aria-label={t("Open Smart Helper")}
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-[#1557E8] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_28px_rgba(21,87,232,0.32)] transition hover:-translate-y-0.5 hover:bg-[#0F3A96] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1557E8]/30 sm:bottom-7 sm:right-7"
+        >
+          <Sparkles className="h-4 w-4" aria-hidden="true" />
+          <span>{t("Smart Helper")}</span>
+        </button>
+      )}
     </div>
   );
 }

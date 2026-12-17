@@ -1,4 +1,5 @@
 import { MngWellDashboard } from "@/components/dashboard/MngWellDashboard";
+import { LanguageProvider } from "@/lib/i18n";
 
 export const metadata = {
   title: "Dashboard — MngWell",
@@ -7,6 +8,6 @@ export const metadata = {
 };
 
 export default function DashboardPage() {
-  return <MngWellDashboard />;
+  return <LanguageProvider><MngWellDashboard /></LanguageProvider>;
 }
 

@@ -12,14 +12,47 @@ export const DOCUMENT_TYPES = [
 
 // Fields appropriate for each document type
 export const DOC_TYPE_FIELDS = {
-  "Aadhaar Card": ["fullName", "dateOfBirth", "age", "address", "documentNumber"],
-  Passport: ["fullName", "dateOfBirth", "age", "address", "documentNumber", "expiryDate"],
-  "Driving Licence": ["fullName", "dateOfBirth", "age", "address", "documentNumber", "expiryDate"],
-  Insurance: ["fullName", "documentNumber", "vehicleNumber", "address", "expiryDate"],
-  Warranty: ["fullName", "documentNumber", "expiryDate"],
-  "Vehicle Record": ["fullName", "vehicleNumber", "address", "expiryDate"],
-  Other: ["fullName", "documentNumber", "dateOfBirth", "age", "address", "expiryDate"],
+  "Aadhaar Card": ["fullName", "careOf", "dateOfBirth", "age", "address", "documentNumber"],
+  Passport: ["fullName", "careOf", "dateOfBirth", "age", "address", "documentNumber", "expiryDate"],
+  "Driving Licence": ["fullName", "careOf", "dateOfBirth", "age", "address", "documentNumber", "expiryDate"],
+  Insurance: ["fullName", "careOf", "documentNumber", "vehicleNumber", "address", "expiryDate"],
+  Warranty: ["fullName", "careOf", "documentNumber", "expiryDate"],
+  "Vehicle Record": ["fullName", "careOf", "vehicleNumber", "address", "expiryDate"],
+  Other: ["fullName", "careOf", "documentNumber", "dateOfBirth", "age", "address", "expiryDate"],
 };
+
+const CARE_OF_MARKER = /^(?:c\s*\/\s*o|c\.o\.?|co(?=:|$)|care\s+of)(?=\s|:|-|$)\s*[:\-]?\s*/i;
+
+export function separateCareOfFromAddress(rawAddress, existingCareOf = "") {
+  const postalLines = [];
+  let extractedCareOf = "";
+  for (const rawLine of String(rawAddress || "").split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/^address\s*[:\-]?\s*/i, "");
+    if (!line) continue;
+    const marker = line.match(CARE_OF_MARKER);
+    if (!marker) {
+      postalLines.push(line);
+      continue;
+    }
+
+    const remainder = line.slice(marker[0].length).trim();
+    const boundary = remainder.search(/[,;]/);
+    const digitBoundary = remainder.search(/\s+\d/);
+    const end = boundary >= 0
+      ? boundary
+      : digitBoundary >= 0
+      ? digitBoundary
+      : remainder.length;
+    const person = remainder.slice(0, end).trim().replace(/[,:;\s]+$/, "");
+    if (!extractedCareOf && person) extractedCareOf = person;
+    const postalRemainder = remainder.slice(end).replace(/^[,;\s]+/, "").trim();
+    if (postalRemainder) postalLines.push(postalRemainder);
+  }
+  return {
+    careOf: String(existingCareOf || extractedCareOf).trim(),
+    address: postalLines.join(", ").trim(),
+  };
+}
 
 export function calculateAgeFromDob(isoDob) {
   if (!isoDob || !/^\d{4}-\d{2}-\d{2}$/.test(isoDob)) return null;
@@ -218,7 +251,7 @@ function detectDocumentType(text, filename) {
   return "";
 }
 
-function extractFieldsFromText(rawText, docType) {
+export function extractFieldsFromText(rawText, docType) {
   const lines = rawText
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -304,7 +337,7 @@ function extractFieldsFromText(rawText, docType) {
   let fullName = mrzName;
   const ignoredHeaders = /(government|india|uidai|unique|identification|authority|aadhaar|passport|driving|licence|license|republic|income|tax|department|address|dob|valid|expiry)/i;
   const labeledName = rawText.match(
-    /(?:^|\n)\s*(?:name|holder|insured\s*name)[:\s-]+([A-Za-z][A-Za-z\s.]{2,40})/i
+    /(?:^|\n)[ \t]*(?:name|holder|insured[ \t]*name)[: \t-]+([A-Za-z][A-Za-z \t.]{2,40})/i
   );
   if (!fullName && labeledName && !ignoredHeaders.test(labeledName[1])) {
     fullName = labeledName[1].trim();
@@ -315,6 +348,7 @@ function extractFieldsFromText(rawText, docType) {
         const candidate = lines[i];
         if (
           /^[A-Za-z][A-Za-z\s.]{2,38}$/.test(candidate) &&
+          !/^(?:c\s*\/\s*o|c\.o\.?|care\s+of|s\s*\/\s*o|d\s*\/\s*o|w\s*\/\s*o)\b/i.test(candidate) &&
           !ignoredHeaders.test(candidate) &&
           candidate.split(/\s+/).length >= 2
         ) {
@@ -325,24 +359,27 @@ function extractFieldsFromText(rawText, docType) {
     }
   }
 
-  // 7. Address
+  // 7. Address and separate care-of contact
   let address = "";
-  const addrIdx = lines.findIndex((l) => /^(address|addr|c\/o|s\/o|d\/o|w\/o)[:\s,-]/i.test(l));
+  const addrIdx = lines.findIndex((l) => /^(address|addr|c\s*\/\s*o|c\.o\.?|co|care\s+of|s\/o|d\/o|w\/o)[:\s,-]/i.test(l));
   if (addrIdx !== -1) {
     const collected = [];
     for (let i = addrIdx; i < Math.min(lines.length, addrIdx + 4); i++) {
+      if (i > addrIdx && /^(?:dob|date\s+of\s+birth|gender|sex|uid|aadhaar\s+no|mobile)\b/i.test(lines[i])) break;
       const cleaned = lines[i].replace(/^address[:\s-]*/i, "").trim();
       if (cleaned) collected.push(cleaned);
       if (/\b\d{6}\b/.test(lines[i])) break;
     }
     address = collected.join(", ");
   }
+  const separatedAddress = separateCareOfFromAddress(address);
 
   return {
     fullName,
+    careOf: separatedAddress.careOf,
     dateOfBirth,
     age: calculateAgeFromDob(dateOfBirth),
-    address,
+    address: separatedAddress.address,
     documentNumber,
     vehicleNumber,
     expiryDate,
