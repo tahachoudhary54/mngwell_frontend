@@ -160,7 +160,7 @@ export default function FamilyGroupPanel({ documents = [], folders = [], current
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Paper sx={cardSx}>
-          <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><FolderOpen className="h-5 w-5 text-[#1557E8]" /><h2 className="text-lg font-bold text-[#071A42]">Shared folders</h2></div>{manageable && <Button size="small" variant="outlined" startIcon={<Plus size={15} />} onClick={scrollToFamilyFolderForm} sx={{ whiteSpace: "nowrap", textTransform: "none", fontWeight: 700 }}>Create folder</Button>}</div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><FolderOpen className="h-5 w-5 text-[#1557E8]" /><h2 className="text-lg font-bold text-[#071A42]">Shared folders</h2></div>{manageable && <Button size="small" variant="outlined" startIcon={<Plus size={15} />} onClick={() => scrollToDashboardElement("create-family-folder")} sx={{ whiteSpace: "nowrap", textTransform: "none", fontWeight: 700 }}>Create folder</Button>}</div>
           {groupFolders.length ? <div className="mt-4 grid gap-3 sm:grid-cols-2">{groupFolders.map((folder) => <article key={folder.id} className="flex min-w-0 items-center gap-3 rounded-[22px] border border-[#DCE6F6] bg-white p-3 sm:p-4">
             <div className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl bg-[#F5F8FF] p-3">
               <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#EAF0FF] text-[#1557E8] sm:h-14 sm:w-14"><FolderOpen className="h-7 w-7" /></span>
