@@ -16,6 +16,24 @@ import { Users, Plus, UserPlus, Clock3, FolderOpen, ShieldCheck, Trash2, LockKey
 
 const cardSx = { border: "1px solid #DCE6F6", borderRadius: 3, p: { xs: 2, sm: 2.5 }, backgroundColor: "#FFFFFF", boxShadow: "0 2px 10px rgba(7, 26, 66, 0.035)" };
 
+function scrollToFamilyFolderForm() {
+  const target = document.getElementById("create-family-folder");
+  if (!target) return;
+
+  const workspace = target.closest("[data-dashboard-scroll-container]");
+  const toolbar = workspace?.querySelector("[data-dashboard-toolbar]");
+  const offset = (toolbar?.getBoundingClientRect().height || 0) + 20;
+
+  if (workspace && workspace.scrollHeight > workspace.clientHeight) {
+    const top = workspace.scrollTop + target.getBoundingClientRect().top - workspace.getBoundingClientRect().top - offset;
+    workspace.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    return;
+  }
+
+  const top = window.scrollY + target.getBoundingClientRect().top - offset;
+  window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+}
+
 export default function FamilyGroupPanel({ documents = [], currentPlan, onUpgrade }) {
   const [data, setData] = useState({ groups: [], premiumActive: false, memberLimit: 5 });
   const [selectedId, setSelectedId] = useState("");
@@ -125,7 +143,7 @@ export default function FamilyGroupPanel({ documents = [], currentPlan, onUpgrad
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Paper sx={cardSx}>
-          <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><FolderOpen className="h-5 w-5 text-[#1557E8]" /><h2 className="text-lg font-bold text-[#071A42]">Shared folders</h2></div>{manageable && <Button size="small" variant="outlined" startIcon={<Plus size={15} />} onClick={() => document.getElementById("create-family-folder")?.scrollIntoView({ behavior: "smooth", block: "center" })} sx={{ whiteSpace: "nowrap", textTransform: "none", fontWeight: 700 }}>Create folder</Button>}</div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><FolderOpen className="h-5 w-5 text-[#1557E8]" /><h2 className="text-lg font-bold text-[#071A42]">Shared folders</h2></div>{manageable && <Button size="small" variant="outlined" startIcon={<Plus size={15} />} onClick={scrollToFamilyFolderForm} sx={{ whiteSpace: "nowrap", textTransform: "none", fontWeight: 700 }}>Create folder</Button>}</div>
           {groupFolders.length ? <div className="mt-4 grid gap-3 sm:grid-cols-2">{groupFolders.map((folder) => <article key={folder.id} className="flex min-w-0 items-center gap-3 rounded-[22px] border border-[#DCE6F6] bg-white p-3 sm:p-4">
             <div className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl bg-[#F5F8FF] p-3">
               <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#EAF0FF] text-[#1557E8] sm:h-14 sm:w-14"><FolderOpen className="h-7 w-7" /></span>

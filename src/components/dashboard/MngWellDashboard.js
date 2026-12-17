@@ -2362,9 +2362,9 @@ export function MngWellDashboard() {
         </Drawer>
 
         {/* Main Workspace */}
-        <div ref={dashboardScrollRef} className={`flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px] ${dashboardModalOpen ? "pointer-events-none" : ""}`}>
+        <div ref={dashboardScrollRef} data-dashboard-scroll-container className={`flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px] ${dashboardModalOpen ? "pointer-events-none" : ""}`}>
           {/* Top Bar */}
-          <header className="sticky top-0 z-20 flex flex-col items-stretch gap-2 border-b border-[#E7EAF0] bg-white/95 px-3 py-3.5 shadow-[0_2px_12px_rgba(7,26,66,0.035)] backdrop-blur sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-6 lg:rounded-tl-[28px] lg:px-8">
+          <header data-dashboard-toolbar className="sticky top-0 z-20 flex flex-col items-stretch gap-2 border-b border-[#E7EAF0] bg-white/95 px-3 py-3.5 shadow-[0_2px_12px_rgba(7,26,66,0.035)] backdrop-blur sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-6 lg:rounded-tl-[28px] lg:px-8">
             <div className="flex w-full min-w-0 flex-nowrap items-center justify-start gap-2 sm:w-auto sm:flex-1 sm:flex-wrap sm:justify-start sm:gap-3">
               <IconButton
                 onClick={openMobileMenu}
