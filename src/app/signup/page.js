@@ -85,7 +85,6 @@ export default function SignupPage() {
     }
 
     const trimmedPhone = phone.trim();
-    const phoneDigits = trimmedPhone.replace(/\D/g, "");
     if (!trimmedPhone) {
       setStatusMessage({
         type: "error",
@@ -93,14 +92,10 @@ export default function SignupPage() {
       });
       return;
     }
-    if (
-      !/^[+\d\s().-]+$/.test(trimmedPhone) ||
-      phoneDigits.length < 7 ||
-      phoneDigits.length > 15
-    ) {
+    if (!/^\d{10}$/.test(trimmedPhone)) {
       setStatusMessage({
         type: "error",
-        text: "Please enter a valid phone number.",
+        text: "Phone number must be exactly 10 digits.",
       });
       return;
     }
@@ -353,11 +348,14 @@ export default function SignupPage() {
               <input
                 id="signup-phone"
                 type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                pattern="\d{10}"
                 required
                 autoComplete="tel"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Enter your phone number"
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                placeholder="Enter 10-digit phone number"
                 className="h-11 w-full rounded-[10px] border border-[#E7EAF0] bg-white px-4 text-sm text-[#171C28] placeholder:text-[#747B89]/70 transition-colors focus:border-[#1557E8] focus:outline-none focus:ring-2 focus:ring-[#1557E8]/15 lg:h-[calc(54*var(--u))] lg:rounded-[calc(10*var(--u))] lg:px-[calc(18*var(--u))] lg:text-[calc(16.5*var(--u))]"
               />
             </motion.div>

@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { createActionCooldown, isValidIsoDate } from "@/lib/validation";
+
+const canTriggerAiAction = createActionCooldown(2000);
 import Button from "@mui/material/Button";
 import Dialog from "@mui/material/Dialog";
 import DialogTitle from "@mui/material/DialogTitle";
@@ -256,6 +259,18 @@ export default function WarrantyClaimAssistantModal({
       setError("Please select a warranty product first.");
       return;
     }
+    if (purchaseDate && !isValidIsoDate(purchaseDate)) {
+      setError("Purchase date must be in YYYY-MM-DD format.");
+      return;
+    }
+    if (String(issueDescription || "").length > 4000) {
+      setError("Issue description must be 4000 characters or fewer.");
+      return;
+    }
+    if (!canTriggerAiAction()) {
+      setError("Please wait a moment before running another AI assessment.");
+      return;
+    }
     setAssessing(true);
     setError("");
     setInfoMsg("");
@@ -285,6 +300,14 @@ export default function WarrantyClaimAssistantModal({
   const handleGenerateLetter = async () => {
     if (!selectedDocId) {
       setError("Please select a warranty product first.");
+      return;
+    }
+    if (purchaseDate && !isValidIsoDate(purchaseDate)) {
+      setError("Purchase date must be in YYYY-MM-DD format.");
+      return;
+    }
+    if (!canTriggerAiAction()) {
+      setError("Please wait a moment before generating another claim letter.");
       return;
     }
     setGeneratingLetter(true);

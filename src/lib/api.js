@@ -123,9 +123,19 @@ export async function apiFetch(path, options = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || "Request failed.");
+    const retryAfterHeader = res.headers?.get?.("Retry-After");
+    const retryAfterSeconds =
+      data?.retryAfterSeconds ||
+      (retryAfterHeader ? Number(retryAfterHeader) : null) ||
+      null;
+    const defaultMessage =
+      res.status === 429
+        ? `Too many requests. Please wait${retryAfterSeconds ? ` ${retryAfterSeconds}s` : " a moment"} and try again.`
+        : "Request failed.";
+    const err = new Error(data.error || defaultMessage);
     err.status = res.status;
-    err.code = data.code || null;
+    err.code = data.code || (res.status === 429 ? "RATE_LIMIT_EXCEEDED" : null);
+    err.retryAfterSeconds = retryAfterSeconds;
     err.data = data;
     throw err;
   }
