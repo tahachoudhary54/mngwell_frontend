@@ -101,6 +101,15 @@ import { AiOcrScanExperience } from "@/components/dashboard/AiOcrScanExperience"
 import { DocumentRelationshipGraph } from "@/components/dashboard/DocumentRelationshipGraph";
 import { SecuritySettingsPanel } from "@/components/dashboard/SecuritySettingsPanel";
 import { MarkdownMessage } from "@/components/dashboard/MarkdownMessage";
+import WarrantyClaimAssistantModal from "@/components/dashboard/WarrantyClaimAssistantModal";
+
+function isWarrantyEligibleDoc(doc) {
+  if (!doc) return false;
+  if (doc.docType === "Warranty") return true;
+  return /(warranty|guarantee|appliance|electronics|laptop|phone|tv|ac\b|fridge|refrigerator|washing\s*machine)/i.test(
+    `${doc.title || ""} ${doc.docType || ""}`
+  );
+}
 
 const PAGE_INFO = {
   dashboard: {
@@ -398,6 +407,7 @@ export function MngWellDashboard() {
   const [folderDeleting, setFolderDeleting] = useState(false);
   const [expandedMismatches, setExpandedMismatches] = useState({});
   const [detailDoc, setDetailDoc] = useState(null);
+  const [warrantyClaimDoc, setWarrantyClaimDoc] = useState(null);
   const [detailTitle, setDetailTitle] = useState("");
   const [detailExpiry, setDetailExpiry] = useState("");
   const [detailFields, setDetailFields] = useState({});
@@ -5096,11 +5106,45 @@ export function MngWellDashboard() {
             </section>
           </div>
         </DialogContent>}
-        <DialogActions sx={{ px: { xs: 1.5, sm: 3 }, pb: 2.5, gap: { xs: 0.25, sm: 1 }, flexWrap: "nowrap", justifyContent: "space-between" }}>
-          <Button color="error" onClick={() => setDocumentDeleteTarget(detailDoc)} disabled={detailSaving} startIcon={<Trash2 className="h-4 w-4" />} sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>Delete document</Button>
+        <DialogActions sx={{ px: { xs: 1.5, sm: 3 }, pb: 2.5, gap: { xs: 0.5, sm: 1 }, flexWrap: "wrap", justifyContent: "space-between" }}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button color="error" onClick={() => setDocumentDeleteTarget(detailDoc)} disabled={detailSaving} startIcon={<Trash2 className="h-4 w-4" />} sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>Delete document</Button>
+            {isWarrantyEligibleDoc(detailDoc) ? (
+              <Button
+                variant="outlined"
+                onClick={() => {
+                  const target = detailDoc;
+                  setDetailDoc(null);
+                  setWarrantyClaimDoc(target);
+                }}
+                disabled={detailSaving}
+                startIcon={<ShieldCheck className="h-4 w-4" />}
+                sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 1, sm: 1.5 }, whiteSpace: "nowrap", textTransform: "none", fontWeight: 600, color: "#1557E8", borderColor: "#AFC4F5", backgroundColor: "#EEF3FF", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}
+              >
+                Start Warranty Claim
+              </Button>
+            ) : null}
+          </div>
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-2"><Button onClick={() => setDetailDoc(null)} disabled={detailSaving} sx={{ minWidth: "max-content", px: { xs: 0.75, sm: 1 }, whiteSpace: "nowrap", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>Close</Button><Button variant="contained" onClick={handleSaveDocumentDetails} disabled={detailSaving} disableElevation sx={{ flexShrink: 0, minWidth: "max-content", px: { xs: 1, sm: 2 }, whiteSpace: "nowrap", backgroundColor: "#1557E8", textTransform: "none", fontSize: { xs: "0.8rem", sm: "0.875rem" } }}>{detailSaving ? "Saving…" : "Save changes"}</Button></div>
         </DialogActions>
       </Dialog>
+
+      <WarrantyClaimAssistantModal
+        open={Boolean(warrantyClaimDoc)}
+        initialDocument={warrantyClaimDoc}
+        onClose={() => setWarrantyClaimDoc(null)}
+        onDocumentUploaded={(saved) => {
+          if (!saved) return;
+          const mapped = {
+            ...saved,
+            id: String(saved._id || saved.id),
+            folderId: String(saved.folderId),
+            extractedConfidence: saved.confirmed ? "Confirmed" : "Needs your check",
+            uploadedAt: (saved.createdAt || new Date().toISOString()).slice(0, 10),
+          };
+          setDocuments((prev) => [mapped, ...prev]);
+        }}
+      />
 
       <Dialog disableScrollLock open={Boolean(documentDeleteTarget)} onClose={() => !documentDeleting && setDocumentDeleteTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 700, color: "#071A42" }}>Delete document?</DialogTitle>
