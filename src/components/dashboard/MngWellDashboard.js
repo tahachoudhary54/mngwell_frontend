@@ -3574,6 +3574,7 @@ export function MngWellDashboard() {
             {activeTab === "family" && (
               <FamilyGroupPanel
                 documents={activeDocs}
+                currentUser={authUser}
                 onUpgrade={() => setActiveTab("plans")}
               />
             )}
