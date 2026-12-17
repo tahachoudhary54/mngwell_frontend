@@ -379,6 +379,7 @@ export function MngWellDashboard() {
   const [uploadType, setUploadType] = useState("");
   const [uploadFolderId, setUploadFolderId] = useState("");
   const [uploadExpiry, setUploadExpiry] = useState("");
+  const [uploadExpiryCalculation, setUploadExpiryCalculation] = useState(null);
   const [uploadNameField, setUploadNameField] = useState("");
   const [uploadAddressField, setUploadAddressField] = useState("");
   const [uploadExtractedFields, setUploadExtractedFields] = useState({});
@@ -1233,6 +1234,7 @@ export function MngWellDashboard() {
     setUploadType("");
     setUploadFolderId("");
     setUploadExpiry("");
+    setUploadExpiryCalculation(null);
     setUploadNameField("");
     setUploadAddressField("");
     setUploadExtractedFields({});
@@ -1351,6 +1353,7 @@ export function MngWellDashboard() {
       setUploadType(detectedType);
       setUploadFolderId("");
       setUploadExpiry(fields.expiryDate || "");
+      setUploadExpiryCalculation(result.expiryCalculation || null);
       setUploadNameField(fields.fullName || "");
       setUploadAddressField(fields.address || "");
       setUploadExtractedFields(fields);
@@ -5003,9 +5006,16 @@ export function MngWellDashboard() {
                   value={uploadExpiry}
                   onChange={(e) => {
                     setUploadExpiry(e.target.value);
+                    setUploadExpiryCalculation(null);
                     setUploadFieldStatus((prev) => ({ ...prev, expiryDate: e.target.value ? "detected" : "missing" }));
                   }}
-                  helperText={uploadExpiry ? "Extracted or confirmed by you" : "Not found — optional; leave blank when absent"}
+                  helperText={
+                    uploadExpiry && uploadExpiryCalculation?.isCalculated
+                      ? `Calculated from ${uploadExpiryCalculation.baseDateType === "startDate" ? "Start Date" : "Paid Date"} (${uploadExpiryCalculation.baseDate}) + ${uploadExpiryCalculation.duration} — please confirm`
+                      : uploadExpiry
+                      ? "Extracted or confirmed by you"
+                      : "Not found — optional; leave blank when absent"
+                  }
                 />
                 <IconButton aria-label="Remove expiry date field" onClick={() => setUploadHiddenFields((prev) => [...prev, "expiryDate"])} size="small"><Trash2 className="h-4 w-4" /></IconButton>
               </div>}
