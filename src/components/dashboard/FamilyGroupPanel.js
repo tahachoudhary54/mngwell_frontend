@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
@@ -34,7 +34,7 @@ function scrollToFamilyFolderForm() {
   window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
 }
 
-export default function FamilyGroupPanel({ documents = [], currentPlan, currentUser, onUpgrade }) {
+export default function FamilyGroupPanel({ documents = [], folders = [], currentPlan, currentUser, onUpgrade }) {
   const [data, setData] = useState({ groups: [], premiumActive: false, memberLimit: 5 });
   const [selectedId, setSelectedId] = useState("");
   const [shared, setShared] = useState({ documents: [] });
@@ -102,6 +102,10 @@ export default function FamilyGroupPanel({ documents = [], currentPlan, currentU
     String(member.id) !== String(currentUser?.id || "") &&
     (!currentEmail || String(member.email || "").trim().toLowerCase() !== currentEmail)
   );
+  const protectedFolderIds = useMemo(() => new Set(folders.filter((folder) => folder.isProtected).map((folder) => String(folder.id))), [folders]);
+  const shareableDocuments = useMemo(() => documents.filter((document) =>
+    document.status === "active" && !protectedFolderIds.has(String(document.folderId))
+  ), [documents, protectedFolderIds]);
   const manageable = Boolean(chosen?.isOwner && chosen?.canManage);
   const invited = data.groups.filter((group) => group.invitation);
 
@@ -144,7 +148,7 @@ export default function FamilyGroupPanel({ documents = [], currentPlan, currentU
         <Paper sx={cardSx}>
           <h2 className="text-lg font-bold text-[#071A42]">{chosen.isOwner ? "Share existing paper" : "Share a paper with the group owner"}</h2>
           <p className="mt-1 text-sm text-[#64748B]">{chosen.isOwner ? "Choose which accepted family members can view your paper." : `Share one of your papers with ${chosen.owner?.name || chosen.owner?.email || "the group owner"}. It stays in your account and is view-only for them.`}</p>
-          {manageable ? shareMembers.length ? <><TextField select size="small" fullWidth label="Choose your paper" value={shareDocumentId} onChange={(e) => setShareDocumentId(e.target.value)} sx={{ mt: 2 }}><MenuItem value="">Select a paper</MenuItem>{documents.filter((doc) => doc.status === "active").map((doc) => <MenuItem key={doc.id} value={doc.id}>{doc.title}</MenuItem>)}</TextField><MemberChoices members={shareMembers} value={selectedDocumentMembers} onChange={setSelectedDocumentMembers} /><Button disabled={busy || !shareDocumentId || !selectedDocumentMembers.length} fullWidth variant="contained" sx={{ mt: 2 }} onClick={() => run(async () => { await apiFetch(`/api/family/groups/${chosen.id}/documents/${shareDocumentId}/share`, { method: "POST", body: JSON.stringify({ memberIds: selectedDocumentMembers }) }); setShareDocumentId(""); setSelectedDocumentMembers([]); }, "Paper shared with selected members.")}>Share paper</Button></> : <p className="mt-4 rounded-xl bg-[#F7F9FC] p-3 text-sm text-[#64748B]">Invite another account before sharing papers.</p> : chosen.isOwner ? <p className="mt-4 rounded-xl bg-[#F7F9FC] p-3 text-sm text-[#64748B]">Your Premium plan must be active to change sharing.</p> : documents.some((doc) => doc.status === "active") ? <><TextField select size="small" fullWidth label="Choose your paper" value={shareDocumentId} onChange={(e) => setShareDocumentId(e.target.value)} sx={{ mt: 2 }}><MenuItem value="">Select a paper</MenuItem>{documents.filter((doc) => doc.status === "active").map((doc) => <MenuItem key={doc.id} value={doc.id}>{doc.title}</MenuItem>)}</TextField><Button disabled={busy || !shareDocumentId} fullWidth variant="contained" sx={{ mt: 2 }} onClick={() => run(async () => { await apiFetch(`/api/family/groups/${chosen.id}/documents/${shareDocumentId}/share`, { method: "POST", body: JSON.stringify({ shareWithOwner: true }) }); setShareDocumentId(""); }, "Paper shared with the group owner.")}>Share with group owner</Button></> : <p className="mt-4 rounded-xl bg-[#F7F9FC] p-3 text-sm text-[#64748B]">You have no active papers available to share.</p>}
+          {manageable ? shareMembers.length ? shareableDocuments.length ? <><TextField select size="small" fullWidth label="Choose your paper" value={shareDocumentId} onChange={(e) => setShareDocumentId(e.target.value)} sx={{ mt: 2 }}><MenuItem value="">Select a paper</MenuItem>{shareableDocuments.map((doc) => <MenuItem key={doc.id} value={doc.id}>{doc.title}</MenuItem>)}</TextField><MemberChoices members={shareMembers} value={selectedDocumentMembers} onChange={setSelectedDocumentMembers} /><Button disabled={busy || !shareDocumentId || !shareableDocuments.some((document) => document.id === shareDocumentId) || !selectedDocumentMembers.length} fullWidth variant="contained" sx={{ mt: 2 }} onClick={() => run(async () => { await apiFetch(`/api/family/groups/${chosen.id}/documents/${shareDocumentId}/share`, { method: "POST", body: JSON.stringify({ memberIds: selectedDocumentMembers }) }); setShareDocumentId(""); setSelectedDocumentMembers([]); }, "Paper shared with selected members.")}>Share paper</Button></> : <p className="mt-4 rounded-xl bg-[#F7F9FC] p-3 text-sm text-[#64748B]">No shareable papers are available. Papers in protected folders must be moved to an unprotected folder first.</p> : <p className="mt-4 rounded-xl bg-[#F7F9FC] p-3 text-sm text-[#64748B]">Invite another account before sharing papers.</p> : chosen.isOwner ? <p className="mt-4 rounded-xl bg-[#F7F9FC] p-3 text-sm text-[#64748B]">Your Premium plan must be active to change sharing.</p> : shareableDocuments.length ? <><TextField select size="small" fullWidth label="Choose your paper" value={shareDocumentId} onChange={(e) => setShareDocumentId(e.target.value)} sx={{ mt: 2 }}><MenuItem value="">Select a paper</MenuItem>{shareableDocuments.map((doc) => <MenuItem key={doc.id} value={doc.id}>{doc.title}</MenuItem>)}</TextField><Button disabled={busy || !shareDocumentId || !shareableDocuments.some((document) => document.id === shareDocumentId)} fullWidth variant="contained" sx={{ mt: 2 }} onClick={() => run(async () => { await apiFetch(`/api/family/groups/${chosen.id}/documents/${shareDocumentId}/share`, { method: "POST", body: JSON.stringify({ shareWithOwner: true }) }); setShareDocumentId(""); }, "Paper shared with the group owner.")}>Share with group owner</Button></> : <p className="mt-4 rounded-xl bg-[#F7F9FC] p-3 text-sm text-[#64748B]">No shareable papers are available. Papers in protected folders must be moved to an unprotected folder first.</p>}
         </Paper>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
