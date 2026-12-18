@@ -1,5 +1,7 @@
 export const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+  String(process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000")
+    .trim()
+    .replace(/\/+$/, "");
 
 const TOKEN_KEY = "mngwell_token";
 const AI_SEC_TOKEN_KEY = "mngwell_ai_sec_token";
@@ -116,10 +118,21 @@ export async function apiFetch(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch (networkErr) {
+    const err = new Error(
+      "Unable to reach the MngWell backend server. Please check that the server is running and try again."
+    );
+    err.code = "NETWORK_ERROR";
+    err.isNetworkError = true;
+    err.causeMessage = networkErr?.message || "";
+    throw err;
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

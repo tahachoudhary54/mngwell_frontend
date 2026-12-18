@@ -373,3 +373,60 @@ export function createSampleDocuments() {
   ];
 }
 
+/**
+ * Builds a complete, realistic demo Health Insurance policy document (including
+ * Nominee, Mobile Number, Policy Number, Sum Insured, Expiry Date, and OCR text)
+ * for one-click dashboard testing of extraction and Smart Helper queries.
+ */
+export function createDemoInsuranceDocument({
+  folderId = "f-vehicles",
+  holderName = "Aarav Sharma",
+} = {}) {
+  const now = new Date();
+  const expiry = new Date(now);
+  expiry.setDate(expiry.getDate() + 365);
+  const expiryDate = expiry.toISOString().slice(0, 10);
+  const uploadedAt = now.toISOString().slice(0, 10);
+  const cleanHolder = String(holderName || "Aarav Sharma").trim() || "Aarav Sharma";
+  const ocrText = [
+    "STAR HEALTH AND ALLIED INSURANCE CO LTD",
+    "FAMILY HEALTH OPTIMA INSURANCE POLICY",
+    "Policy Number: POL-HLTH-2026-88412",
+    `Policy Holder: ${cleanHolder}`,
+    "Nominee Name: Meera Sharma",
+    "Nominee Relationship: Spouse",
+    "Mobile Number: +91 9876543210",
+    "Sum Insured: Rs. 10,00,000",
+    "Address: 42 MG Road, Bengaluru",
+    `Valid Until / Expiry Date: ${expiryDate}`,
+  ].join("\n");
+
+  return {
+    id: `doc-demo-insurance-${Date.now()}`,
+    folderId,
+    title: "Family Health Insurance Policy (Demo)",
+    docType: "Insurance",
+    expiryDate,
+    confirmed: true,
+    extractedConfidence: "Confirmed",
+    extractedFields: {
+      fullName: cleanHolder,
+      documentNumber: "POL-HLTH-2026-88412",
+      mobileNumber: "+91 9876543210",
+      address: "42 MG Road, Bengaluru",
+      customFields: [
+        { name: "Nominee Name", value: "Meera Sharma" },
+        { name: "Nominee Relationship", value: "Spouse" },
+        { name: "Insurer", value: "Star Health Insurance" },
+        { name: "Sum Insured", value: "₹10,00,000" },
+      ],
+    },
+    ocrText,
+    pages: [{ pageNumber: 1, text: ocrText }],
+    reminders: { days: [30, 7, 2], email: true, inApp: true, whatsapp: false },
+    status: "active",
+    guideId: "vehicle-insurance",
+    uploadedAt,
+  };
+}
+

@@ -86,3 +86,52 @@ test("repairs escaped table delimiters and aligns rows before rendering", () => 
   assert.match(html, /<td>Dev \| Extra<\/td>/);
   assert.doesNotMatch(html, /\\\|/);
 });
+
+test("cleans repeated step numbers, duplicated checklists, duplicated headings, and orphan broken tables", () => {
+  const messy = [
+    "**3. Steps**",
+    "1. 1. Visit an authorized Aadhaar Seva Kendra.",
+    "2. Step 2: Carry original Proof of Identity.",
+    "3. 2. Visit an authorized Aadhaar Seva Kendra.",
+    "",
+    "**Documents required**",
+    "- Valid Proof of Identity",
+    "- Valid Proof of Identity",
+    "- Gazette notification for full name change",
+    "",
+    "**Documents required**",
+    "- Valid Proof of Identity",
+    "- Gazette notification for full name change",
+    "",
+    "| --- | --- |",
+  ].join("\n");
+  const normalized = normalizeAssistantMarkup(messy);
+  assert.doesNotMatch(normalized, /1\. 1\.|Step 2:|3\. 2\.|\| --- \|/);
+  assert.equal((normalized.match(/Visit an authorized Aadhaar Seva Kendra\./g) || []).length, 1);
+  assert.equal((normalized.match(/Valid Proof of Identity/g) || []).length, 1);
+  assert.equal((normalized.match(/\*\*Documents required\*\*/g) || []).length, 1);
+  const html = renderToStaticMarkup(
+    React.createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, normalized)
+  );
+  assert.match(html, /<ol[^>]*>[\s\S]*<li>Visit an authorized Aadhaar Seva Kendra\.<\/li>[\s\S]*<li>Carry original Proof of Identity\.<\/li>[\s\S]*<\/ol>/);
+
+  // Main numbered sections with nested bullets must retain 1, 2, 3, 4, 5 numbering without restarting
+  const nestedSections = [
+    "1. **Where to apply**",
+    "   - Visit an authorized Aadhaar Seva Kendra.",
+    "2. **Documents required**",
+    "   - Accepted Proof of Identity.",
+    "3. **Steps**",
+    "   - Verify documents.",
+    "4. **Fees and processing**",
+    "   - Demographic update separately: ₹75.",
+    "5. **After submission**",
+    "   - Track with URN.",
+  ].join("\n");
+  const normalizedNested = normalizeAssistantMarkup(nestedSections);
+  assert.match(normalizedNested, /^1\. \*\*Where to apply\*\*/m);
+  assert.match(normalizedNested, /^2\. \*\*Documents required\*\*/m);
+  assert.match(normalizedNested, /^3\. \*\*Steps\*\*/m);
+  assert.match(normalizedNested, /^4\. \*\*Fees and processing\*\*/m);
+  assert.match(normalizedNested, /^5\. \*\*After submission\*\*/m);
+});

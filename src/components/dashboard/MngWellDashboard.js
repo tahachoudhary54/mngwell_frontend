@@ -90,6 +90,7 @@ import {
   INDIA_RENEWAL_GUIDES,
   SAMPLE_FOLDERS,
   createSampleDocuments,
+  createDemoInsuranceDocument,
   TERMS_INFO,
 } from "@/lib/mngwellData";
 import {
@@ -103,6 +104,12 @@ import {
 } from "@/lib/documentOcr";
 import { AiOcrScanExperience } from "@/components/dashboard/AiOcrScanExperience";
 import { DocumentRelationshipGraph } from "@/components/dashboard/DocumentRelationshipGraph";
+import {
+  buildIdentityGroupAssignment,
+  PersonIdentityChoice,
+  ConsistencyDashboard,
+  IDENTITY_RELATION_OPTIONS,
+} from "@/components/dashboard/ConsistencyDashboard";
 import { SecuritySettingsPanel } from "@/components/dashboard/SecuritySettingsPanel";
 import { MarkdownMessage } from "@/components/dashboard/MarkdownMessage";
 import WarrantyClaimAssistantModal from "@/components/dashboard/WarrantyClaimAssistantModal";
@@ -208,6 +215,7 @@ const PAGE_INFO = {
 const NAV_ITEMS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
   { id: "documents", label: "Documents & Folders", icon: FolderOpen },
+  { id: "consistency", label: "Consistency", icon: ShieldAlert },
   { id: "graph", label: "Record Graph", icon: GitFork },
   { id: "assistant", label: "MngWell AI", icon: Sparkles },
   { id: "reminders", label: "Expiry & Reminders", icon: BellRing },
@@ -259,33 +267,130 @@ function formatSessionCountdown(totalSeconds) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function detectCrossDocMismatches(documents) {
-  const active = documents.filter((d) => d.status === "active");
-  if (active.length < 2) return [];
+function buildLocalPreviewConsistencyReport(documents, resolutions = []) {
+  const active = documents.filter((d) => !d.status || d.status === "active");
+  const resolutionMap = new Map((resolutions || []).map((r) => [r.pairKey, r]));
+  const assigned = active.filter((d) => d.identityGroup?.status === "assigned");
+  const unassignedDocuments = active
+    .filter((d) => d.identityGroup?.status !== "assigned")
+    .map((d) => ({
+      docId: d.id,
+      title: d.title,
+      docType: d.docType || "Other",
+      folderId: d.folderId,
+      fullName: d.extractedFields?.fullName || "",
+      dateOfBirth: d.extractedFields?.dateOfBirth || "",
+      identityGroup: d.identityGroup || { id: "unknown", relation: "unknown", label: "Unknown / Unassigned", status: "unknown" },
+    }));
 
-  const mismatches = [];
-  const checkField = (fieldKey, label) => {
-    const entries = active
-      .filter((d) => d.extractedFields?.[fieldKey]?.trim())
-      .map((d) => ({
-        docId: d.id,
-        docTitle: d.title,
-        value: d.extractedFields[fieldKey].trim(),
-      }));
-    const uniqueValues = [...new Set(entries.map((e) => e.value.toLowerCase()))];
-    if (uniqueValues.length > 1) {
-      mismatches.push({
-        id: `mismatch-${fieldKey}`,
-        field: label,
-        entries,
+  const groupsMap = new Map();
+  for (const doc of assigned) {
+    const gid = doc.identityGroup.id || doc.identityGroup.relation || "unknown";
+    if (!groupsMap.has(gid)) {
+      groupsMap.set(gid, {
+        id: gid,
+        label: doc.identityGroup.label || gid,
+        relation: doc.identityGroup.relation || "other",
+        documents: [],
       });
     }
-  };
+    groupsMap.get(gid).documents.push(doc);
+  }
 
-  checkField("fullName", "Name spelling");
-  checkField("address", "Address");
-  checkField("vehicleNumber", "Vehicle registration");
-  return mismatches;
+  const fieldDefs = [
+    ["fullName", "Full Name"],
+    ["dateOfBirth", "Date of Birth"],
+    ["mobileNumber", "Mobile Number"],
+    ["address", "Address"],
+    ["gender", "Gender"],
+    ["fatherName", "Father's Name"],
+    ["motherName", "Mother's Name"],
+    ["email", "Email Address"],
+    ["vehicleNumber", "Vehicle Registration Number"],
+  ];
+
+  const mismatches = [];
+  const consistentFields = [];
+  for (const group of groupsMap.values()) {
+    for (const [fieldKey, fieldLabel] of fieldDefs) {
+      const populated = group.documents.filter((d) => String(d.extractedFields?.[fieldKey] || "").trim());
+      if (populated.length < 2) continue;
+      let anyDiff = false;
+      for (let i = 0; i < populated.length; i += 1) {
+        for (let j = i + 1; j < populated.length; j += 1) {
+          const left = populated[i];
+          const right = populated[j];
+          const valA = String(left.extractedFields[fieldKey]).trim();
+          const valB = String(right.extractedFields[fieldKey]).trim();
+          if (valA.toLowerCase() === valB.toLowerCase()) continue;
+          anyDiff = true;
+          const pairKey = `${[left.id, right.id].sort().join("::")}::${fieldKey}`;
+          const saved = resolutionMap.get(pairKey) || null;
+          mismatches.push({
+            id: pairKey,
+            pairKey,
+            fieldKey,
+            fieldLabel,
+            identityGroupId: group.id,
+            identityGroupLabel: group.label,
+            identityRelation: group.relation,
+            documents: [left, right].sort((a, b) => a.id.localeCompare(b.id)).map((d) => ({
+              docId: d.id,
+              docTitle: d.title,
+              docType: d.docType || "Other",
+              folderId: d.folderId,
+              value: String(d.extractedFields[fieldKey]).trim(),
+              originalOcrValue: String(d.originalOcrFields?.[fieldKey] || ""),
+              confirmed: Boolean(d.confirmed),
+            })),
+            differenceKind: fieldKey === "fullName" ? "name_variation" : "value_difference",
+            severity: fieldKey === "dateOfBirth" || fieldKey === "gender" ? "high" : "medium",
+            isVariation: fieldKey === "fullName",
+            possibleOcrError: !left.confirmed || !right.confirmed,
+            explanation: `Different ${fieldLabel.toLowerCase()} values appear within ${group.label}.`,
+            reviewStatus: saved?.status || "pending_review",
+            resolution: saved,
+          });
+        }
+      }
+      if (!anyDiff) {
+        consistentFields.push({
+          id: `${group.id}::${fieldKey}`,
+          fieldKey,
+          fieldLabel,
+          identityGroupId: group.id,
+          identityGroupLabel: group.label,
+          value: String(populated[0].extractedFields[fieldKey]).trim(),
+          documents: populated.map((d) => ({ docId: d.id, docTitle: d.title, docType: d.docType })),
+        });
+      }
+    }
+  }
+
+  return {
+    summary: {
+      totalDocumentsAnalysed: active.length,
+      assignedDocumentsCount: assigned.length,
+      unassignedDocumentsCount: unassignedDocuments.length,
+      identityGroupsCount: groupsMap.size,
+      consistentFieldsCount: consistentFields.length,
+      mismatchesDetected: mismatches.length,
+      pendingReviews: mismatches.filter((m) => m.reviewStatus === "pending_review" || m.reviewStatus === "reopened").length,
+      resolvedMismatches: mismatches.filter((m) => m.reviewStatus === "resolved").length,
+      ignoredMismatches: mismatches.filter((m) => m.reviewStatus === "ignored").length,
+      missingFieldsCount: 0,
+    },
+    identityGroups: [...groupsMap.values()].map((g) => ({
+      id: g.id,
+      label: g.label,
+      relation: g.relation,
+      documentCount: g.documents.length,
+    })),
+    unassignedDocuments,
+    consistentFields,
+    mismatches,
+    missingFields: [],
+  };
 }
 
 function loadRazorpayCheckout() {
@@ -399,6 +504,8 @@ export function MngWellDashboard() {
   const [uploadScanPhase, setUploadScanPhase] = useState("scanning");
   const [uploadScanProgressText, setUploadScanProgressText] = useState("");
   const [uploadOcrResult, setUploadOcrResult] = useState(null);
+  const [uploadIdentityRelation, setUploadIdentityRelation] = useState("unknown");
+  const [uploadIdentityLabel, setUploadIdentityLabel] = useState("");
   const [uploadSaving, setUploadSaving] = useState(false);
   const [uploadError, setUploadError] = useState("");
 
@@ -414,6 +521,9 @@ export function MngWellDashboard() {
   const [folderDeleting, setFolderDeleting] = useState(false);
   const [expandedMismatches, setExpandedMismatches] = useState({});
   const [detailDoc, setDetailDoc] = useState(null);
+  const [detailIdentityRelation, setDetailIdentityRelation] = useState("unknown");
+  const [detailIdentityLabel, setDetailIdentityLabel] = useState("");
+  const [detailIdentityChanged, setDetailIdentityChanged] = useState(false);
   const [warrantyClaimDoc, setWarrantyClaimDoc] = useState(null);
   const [detailTitle, setDetailTitle] = useState("");
   const [detailExpiry, setDetailExpiry] = useState("");
@@ -424,6 +534,13 @@ export function MngWellDashboard() {
   const [detailError, setDetailError] = useState("");
   const [documentDeleteTarget, setDocumentDeleteTarget] = useState(null);
   const [documentDeleting, setDocumentDeleting] = useState(false);
+  const [demoInsuranceAdding, setDemoInsuranceAdding] = useState(false);
+
+  // Cross-Document Consistency & Mismatch state
+  const [consistencyReport, setConsistencyReport] = useState(null);
+  const [consistencyLoading, setConsistencyLoading] = useState(false);
+  const [consistencyError, setConsistencyError] = useState("");
+  const [localResolutions, setLocalResolutions] = useState([]);
 
   // Renew & Archive state
   const [renewDoc, setRenewDoc] = useState(null);
@@ -576,7 +693,7 @@ export function MngWellDashboard() {
         }
         setPlanId(me.user.planId || "free");
 
-        const [foldersRes, docsRes, invRes, plansRes, guidesRes, announcementsRes, secRes] = await Promise.all([
+        const [foldersRes, docsRes, invRes, plansRes, guidesRes, announcementsRes, secRes, consistencyRes] = await Promise.all([
           apiFetch("/api/folders"),
           apiFetch("/api/documents"),
           apiFetch("/api/plans/invoices"),
@@ -584,8 +701,13 @@ export function MngWellDashboard() {
           apiFetch("/api/plans/renewal-guides"),
           apiFetch("/api/notifications"),
           apiFetch("/api/security/status").catch(() => null),
+          apiFetch("/api/consistency").catch(() => {
+            setConsistencyError("Could not load saved consistency results. Please retry.");
+            return null;
+          }),
         ]);
         if (cancelled) return;
+        if (consistencyRes) setConsistencyReport(consistencyRes);
 
         if (secRes) {
           setSecurityStatus(secRes);
@@ -725,9 +847,27 @@ export function MngWellDashboard() {
     () => activeDocs.filter((d) => !d.confirmed),
     [activeDocs]
   );
+  const effectiveConsistencyReport = useMemo(() => {
+    if (authUser) {
+      return consistencyReport;
+    }
+    return buildLocalPreviewConsistencyReport(documents, localResolutions);
+  }, [authUser, consistencyReport, documents, localResolutions]);
+
   const mismatches = useMemo(
-    () => detectCrossDocMismatches(documents),
-    [documents]
+    () =>
+      (effectiveConsistencyReport?.mismatches || [])
+        .filter((m) => m.reviewStatus === "pending_review" || m.reviewStatus === "reopened")
+        .map((m) => ({
+          id: m.id,
+          field: `${m.fieldLabel} (${m.identityGroupLabel})`,
+          entries: (m.documents || []).map((d) => ({
+            docId: d.docId,
+            docTitle: d.docTitle,
+            value: d.value,
+          })),
+        })),
+    [effectiveConsistencyReport]
   );
 
   const filteredDocs = useMemo(() => {
@@ -879,14 +1019,142 @@ export function MngWellDashboard() {
     };
   }, [activeDocs, uiLocale]);
 
+  const refreshConsistencyReport = useCallback(async () => {
+    if (!authUser) return;
+    setConsistencyLoading(true);
+    setConsistencyError("");
+    try {
+      const data = await apiFetch("/api/consistency");
+      setConsistencyReport(data);
+    } catch (err) {
+      setConsistencyError(err?.message || "Could not refresh consistency analysis.");
+    } finally {
+      setConsistencyLoading(false);
+    }
+  }, [authUser]);
+
+  const handleAssignIdentity = async (docId, identityGroup) => {
+    if (authUser) {
+      const data = await apiFetch(`/api/consistency/documents/${docId}/identity`, {
+        method: "PATCH",
+        body: JSON.stringify(identityGroup),
+      });
+      setConsistencyReport(data);
+      setDocuments((prev) =>
+        prev.map((doc) =>
+          doc.id === docId ? { ...doc, identityGroup: data.document?.identityGroup || identityGroup } : doc
+        )
+      );
+      return;
+    }
+    setDocuments((prev) =>
+      prev.map((doc) => (doc.id === docId ? { ...doc, identityGroup } : doc))
+    );
+  };
+
+  const handleResolveMismatch = async ({
+    documentIds,
+    fieldKey,
+    fieldLabel,
+    resolutionType,
+    notes,
+    identityUpdates = [],
+  }) => {
+    if (authUser) {
+      const data = await apiFetch("/api/consistency/resolutions", {
+        method: "POST",
+        body: JSON.stringify({
+          documentIds,
+          fieldKey,
+          fieldLabel,
+          resolutionType,
+          notes,
+          identityUpdates,
+        }),
+      });
+      setConsistencyReport(data);
+      if (identityUpdates.length > 0) {
+        const updateMap = new Map(identityUpdates.map((u) => [u.docId, u]));
+        setDocuments((prev) =>
+          prev.map((d) => (updateMap.has(d.id) ? { ...d, identityGroup: updateMap.get(d.id) } : d))
+        );
+      }
+      return;
+    }
+    const pairKey = `${[...documentIds].sort().join("::")}::${fieldKey}`;
+    const nextStatus = resolutionType === "ignore_or_review_later" ? "ignored" : "resolved";
+    setLocalResolutions((prev) => [
+      ...prev.filter((r) => r.pairKey !== pairKey),
+      { pairKey, resolutionType, status: nextStatus, notes, resolvedAt: new Date().toISOString() },
+    ]);
+    if (identityUpdates.length > 0) {
+      const updateMap = new Map(identityUpdates.map((u) => [u.docId, u]));
+      setDocuments((prev) =>
+        prev.map((d) => (updateMap.has(d.id) ? { ...d, identityGroup: updateMap.get(d.id) } : d))
+      );
+    }
+  };
+
+  const handleReopenResolution = async (resolutionId) => {
+    if (authUser) {
+      const data = await apiFetch(`/api/consistency/resolutions/${resolutionId}/reopen`, {
+        method: "POST",
+        body: JSON.stringify({ notes: "Reopened from Consistency Dashboard" }),
+      });
+      setConsistencyReport(data);
+      return;
+    }
+    setLocalResolutions((prev) =>
+      prev.map((r) => (r.pairKey === resolutionId ? { ...r, status: "reopened" } : r))
+    );
+  };
+
+  const handleCorrectOcr = async ({ docId, fieldKey, correctedValue, reason }) => {
+    if (authUser) {
+      const data = await apiFetch(`/api/consistency/documents/${docId}/correct-ocr`, {
+        method: "POST",
+        body: JSON.stringify({ fieldKey, correctedValue, reason }),
+      });
+      setConsistencyReport(data);
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.id === docId
+            ? {
+                ...d,
+                extractedFields: data.document?.extractedFields || {
+                  ...d.extractedFields,
+                  [fieldKey]: correctedValue,
+                },
+                originalOcrFields: data.document?.originalOcrFields || d.originalOcrFields,
+              }
+            : d
+        )
+      );
+      return;
+    }
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id === docId
+          ? {
+              ...d,
+              originalOcrFields: d.originalOcrFields || { ...d.extractedFields },
+              extractedFields: { ...d.extractedFields, [fieldKey]: correctedValue },
+            }
+          : d
+      )
+    );
+  };
+
   const refreshFoldersAndDocs = useCallback(async () => {
     if (!authUser) return;
-    const [foldersRes, docsRes, secRes] = await Promise.all([
+    const [foldersRes, docsRes, secRes, consistencyRes] = await Promise.all([
       apiFetch("/api/folders"),
       apiFetch("/api/documents"),
       apiFetch("/api/security/status").catch(() => null),
+      apiFetch("/api/consistency").catch(() => null),
     ]);
     if (secRes) setSecurityStatus(secRes);
+    if (consistencyRes) setConsistencyReport(consistencyRes);
     setFolders(
       (foldersRes.folders || []).map((f) => ({
         id: f.id || String(f._id),
@@ -1060,6 +1328,149 @@ export function MngWellDashboard() {
     });
   };
 
+  const handleAddDemoInsurance = async () => {
+    if (demoInsuranceAdding) return;
+    setDemoInsuranceAdding(true);
+    try {
+      const unlockSessions = getFolderUnlockSessions();
+      const hasCapacity = (folder) => {
+        if (currentPlan.folderFileLimit === null) return true;
+        const count = documents.filter(
+          (doc) => doc.folderId === folder.id && doc.status !== "archived"
+        ).length;
+        return count < currentPlan.folderFileLimit;
+      };
+      const isUnlockedFolder = (folder) =>
+        !folder.isProtected || Boolean(unlockSessions[folder.id]);
+
+      const unlockedFolders = folders.filter(isUnlockedFolder);
+      const selectedFolder =
+        selectedFolderId !== "all"
+          ? folders.find((f) => f.id === selectedFolderId)
+          : null;
+
+      let targetFolder =
+        (selectedFolder && isUnlockedFolder(selectedFolder) && hasCapacity(selectedFolder)
+          ? selectedFolder
+          : null) ||
+        unlockedFolders.find((f) => /insur|vehicle|health|personal/i.test(f.name) && hasCapacity(f)) ||
+        unlockedFolders.find(hasCapacity) ||
+        null;
+
+      if (!targetFolder && folders.length === 0) {
+        if (authUser) {
+          const createdFolderRes = await apiFetch("/api/folders", {
+            method: "POST",
+            body: JSON.stringify({ name: "Vehicles & Insurance", scope: "personal" }),
+          });
+          const f = createdFolderRes.folder;
+          targetFolder = {
+            id: String(f._id || f.id),
+            name: f.name,
+            scope: f.scope,
+            isProtected: Boolean(f.isProtected),
+          };
+        } else {
+          targetFolder = { id: "f-vehicles", name: "Vehicles & Insurance", scope: "personal" };
+        }
+        setFolders((prev) => [targetFolder, ...prev]);
+      }
+
+      if (!targetFolder) {
+        setBanner({
+          type: "warning",
+          text:
+            folders.length > 0 && unlockedFolders.length === 0
+              ? "Unlock a folder first before adding the demo insurance document."
+              : `Your ${currentPlan.name} folder limit (${currentPlan.folderFileLimit} active files per folder) is full. Remove a file or upgrade your plan.`,
+        });
+        return;
+      }
+
+      const demoDoc = createDemoInsuranceDocument({
+        folderId: targetFolder.id,
+        holderName: authUser?.name || "Aarav Sharma",
+      });
+
+      let savedDoc = demoDoc;
+      if (authUser) {
+        const formData = new FormData();
+        formData.append("folderId", targetFolder.id);
+        formData.append("title", demoDoc.title);
+        formData.append("docType", demoDoc.docType);
+        formData.append("expiryDate", demoDoc.expiryDate);
+        formData.append("fullName", demoDoc.extractedFields.fullName);
+        formData.append("mobileNumber", demoDoc.extractedFields.mobileNumber);
+        formData.append("address", demoDoc.extractedFields.address);
+        formData.append("documentNumber", demoDoc.extractedFields.documentNumber);
+        formData.append("customFields", JSON.stringify(demoDoc.extractedFields.customFields));
+        formData.append("ocrText", demoDoc.ocrText);
+        formData.append("pages", JSON.stringify(demoDoc.pages));
+
+        const res = await apiFetch("/api/documents", {
+          method: "POST",
+          body: formData,
+        });
+        const d = res.document;
+        savedDoc = {
+          ...d,
+          id: String(d._id || d.id),
+          folderId: String(d.folderId),
+          extractedConfidence: d.confirmed ? "Confirmed" : "Needs your check",
+          uploadedAt: (d.createdAt || new Date().toISOString()).slice(0, 10),
+        };
+      }
+
+      setDocuments((prev) => [savedDoc, ...prev]);
+      if (authUser) {
+        await Promise.all([refreshWebsiteReminders(), refreshConsistencyReport()]);
+      }
+      const createdId = savedDoc.id;
+      setBanner({
+        type: "success",
+        text: `"${savedDoc.title}" added to "${targetFolder.name}". You can view it or ask Smart Helper about your insurance nominee or expiry.`,
+        actionLabel: "View paper",
+        onAction: () => {
+          jumpToDocument(createdId, targetFolder.id);
+          setBanner(null);
+        },
+      });
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err?.message || "Could not add the demo insurance document.",
+      });
+    } finally {
+      setDemoInsuranceAdding(false);
+    }
+  };
+
+  const renderDemoInsuranceButton = () => (
+    <Button
+      variant="outlined"
+      size="small"
+      disabled={demoInsuranceAdding}
+      onClick={handleAddDemoInsurance}
+      startIcon={<ShieldCheck className="h-4 w-4 text-[#1557E8]" />}
+      sx={{
+        borderColor: "#C7D7FE",
+        backgroundColor: "#F5F8FF",
+        color: "#0D43BD",
+        textTransform: "none",
+        fontWeight: 600,
+        borderRadius: 2,
+        "&:hover": {
+          borderColor: "#1557E8",
+          backgroundColor: "#EBF1FF",
+        },
+      }}
+    >
+      {demoInsuranceAdding
+        ? t("Adding Demo Insurance...")
+        : t("Add Demo Insurance")}
+    </Button>
+  );
+
   const handleCreateFolder = async (e) => {
     e.preventDefault();
     setFolderError("");
@@ -1165,9 +1576,12 @@ export function MngWellDashboard() {
   };
 
   const openDocumentDetails = (doc) => {
+    setDetailIdentityChanged(false);
     setDetailDoc(doc);
     setDetailTitle(doc.title || "");
     setDetailExpiry(doc.expiryDate || "");
+    setDetailIdentityRelation(doc.identityGroup?.personId && IDENTITY_RELATION_OPTIONS.some(o => o.value === doc.identityGroup?.relation) ? doc.identityGroup.relation : 'unknown');
+    setDetailIdentityLabel(doc.identityGroup?.personId || '');
     const existingFields = doc.extractedFields || {};
     const separatedAddress = separateCareOfFromAddress(
       existingFields.address,
@@ -1176,6 +1590,11 @@ export function MngWellDashboard() {
     setDetailFields({
       ...existingFields,
       careOf: separatedAddress.careOf,
+      fatherName: existingFields.fatherName || "",
+      motherName: existingFields.motherName || "",
+      gender: existingFields.gender || "",
+      email: existingFields.email || "",
+      mobileNumber: existingFields.mobileNumber || "",
       address: separatedAddress.address,
     });
     setDetailCustomFields((doc.extractedFields?.customFields || []).map((field, index) => ({
@@ -1197,8 +1616,22 @@ export function MngWellDashboard() {
       setDetailSaving(false);
       return;
     }
+    if (detailIdentityChanged && ['brother', 'sister', 'other'].includes(detailIdentityRelation) && !detailIdentityLabel) {
+      setDetailError("Choose a family member, or leave document ownership unassigned.");
+      setDetailSaving(false);
+      return;
+    }
+    const sameExistingGroup =
+      detailDoc.identityGroup?.status === "assigned" &&
+      detailDoc.identityGroup?.relation === detailIdentityRelation &&
+      String(detailDoc.identityGroup?.personId || '') === detailIdentityLabel;
+    const detailIdentityGroup = !detailIdentityChanged || sameExistingGroup
+      ? detailDoc.identityGroup
+      : buildIdentityGroupAssignment(detailIdentityRelation, detailIdentityLabel);
     const extractedFields = {
       ...detailFields,
+      mobileNumber: detailFields.mobileNumber?.trim() || "",
+      email: detailFields.email?.trim().toLowerCase() || "",
       age: calculateAgeFromDob(detailFields.dateOfBirth) ?? undefined,
       customFields: detailCustomFields
         .filter((field) => field.name.trim())
@@ -1210,12 +1643,18 @@ export function MngWellDashboard() {
         title: detailTitle.trim() || detailDoc.title,
         expiryDate: detailExpiry || null,
         confirmed: detailExpiry ? true : detailDoc.confirmed,
+        identityGroup: detailIdentityGroup,
         extractedFields,
       };
       if (authUser) {
         const result = await apiFetch(`/api/documents/${detailDoc.id}/confirm`, {
           method: "PATCH",
-          body: JSON.stringify({ title: detailTitle.trim() || detailDoc.title, expiryDate: detailExpiry || null, extractedFields }),
+          body: JSON.stringify({
+            title: detailTitle.trim() || detailDoc.title,
+            expiryDate: detailExpiry || null,
+            ...(detailIdentityChanged ? { identityGroup: detailIdentityGroup } : {}),
+            extractedFields,
+          }),
         });
         updated = {
           ...result.document,
@@ -1224,6 +1663,7 @@ export function MngWellDashboard() {
           extractedConfidence: result.document.confirmed ? "Confirmed" : "Needs your check",
           uploadedAt: (result.document.createdAt || detailDoc.uploadedAt || "").slice(0, 10),
         };
+        await refreshConsistencyReport();
       }
       setDocuments((prev) => prev.map((doc) => doc.id === detailDoc.id ? updated : doc));
       const currentWebsiteReminders = await refreshWebsiteReminders();
@@ -1249,6 +1689,7 @@ export function MngWellDashboard() {
     try {
       if (authUser) await apiFetch(`/api/documents/${documentDeleteTarget.id}`, { method: "DELETE" });
       setDocuments((prev) => prev.filter((doc) => doc.id !== documentDeleteTarget.id));
+      if (authUser) await refreshConsistencyReport();
       setBanner({ type: "success", text: `"${documentDeleteTarget.title}" was deleted.` });
       setDetailDoc(null);
       setDocumentDeleteTarget(null);
@@ -1280,6 +1721,8 @@ export function MngWellDashboard() {
     setUploadScanPhase("scanning");
     setUploadScanProgressText("");
     setUploadOcrResult(null);
+    setUploadIdentityRelation("unknown");
+    setUploadIdentityLabel("");
     setUploadSaving(false);
     setUploadError("");
   };
@@ -1397,6 +1840,7 @@ export function MngWellDashboard() {
         folderId: "missing",
         expiryDate: fields.expiryDate ? "uncertain" : "missing",
         fullName: fields.fullName ? "detected" : "missing",
+        mobileNumber: fields.mobileNumber ? "detected" : "missing",
         dateOfBirth: fields.dateOfBirth ? "detected" : "missing",
         age: fields.age != null ? "detected" : "missing",
         address: fields.address ? "detected" : "missing",
@@ -1422,6 +1866,10 @@ export function MngWellDashboard() {
     }
     if (!uploadType) {
       setUploadError("Please select a document type.");
+      return;
+    }
+    if (['brother', 'sister', 'other'].includes(uploadIdentityRelation) && !uploadIdentityLabel) {
+      setUploadError("Choose a family member, or leave document ownership unassigned.");
       return;
     }
     if (folders.length > 0 && !uploadFolderId) {
@@ -1490,6 +1938,25 @@ export function MngWellDashboard() {
         if (uploadExtractedFields.careOf && !uploadHiddenFields.includes("careOf")) {
           formData.append("careOf", uploadExtractedFields.careOf.trim());
         }
+        if (uploadExtractedFields.fatherName && !uploadHiddenFields.includes("fatherName")) {
+          formData.append("fatherName", uploadExtractedFields.fatherName.trim());
+        }
+        if (uploadExtractedFields.motherName && !uploadHiddenFields.includes("motherName")) {
+          formData.append("motherName", uploadExtractedFields.motherName.trim());
+        }
+        if (uploadExtractedFields.gender && !uploadHiddenFields.includes("gender")) {
+          formData.append("gender", uploadExtractedFields.gender.trim());
+        }
+        if (uploadExtractedFields.email && !uploadHiddenFields.includes("email")) {
+          formData.append("email", uploadExtractedFields.email.trim());
+        }
+        if (uploadExtractedFields.mobileNumber && !uploadHiddenFields.includes("mobileNumber")) {
+          formData.append("mobileNumber", uploadExtractedFields.mobileNumber.trim());
+        }
+        formData.append(
+          "identityGroup",
+          JSON.stringify(buildIdentityGroupAssignment(uploadIdentityRelation, uploadIdentityLabel))
+        );
         if (uploadExtractedFields.vehicleNumber && !uploadHiddenFields.includes("vehicleNumber")) formData.append("vehicleNumber", uploadExtractedFields.vehicleNumber);
         if (uploadExtractedFields.documentNumber && !uploadHiddenFields.includes("documentNumber")) formData.append("documentNumber", uploadExtractedFields.documentNumber);
         if (uploadExtractedFields.dateOfBirth && !uploadHiddenFields.includes("dateOfBirth")) formData.append("dateOfBirth", uploadExtractedFields.dateOfBirth);
@@ -1518,6 +1985,7 @@ export function MngWellDashboard() {
           uploadedAt: (d.createdAt || new Date().toISOString()).slice(0, 10),
         };
         setDocuments((prev) => [savedDoc, ...prev]);
+        await refreshConsistencyReport();
         resetUploadState();
         setUploadOpen(false);
         setBanner({
@@ -1546,9 +2014,15 @@ export function MngWellDashboard() {
       expiryDate: uploadHiddenFields.includes("expiryDate") ? null : uploadExpiry || null,
       confirmed: Boolean(uploadExpiry && !uploadHiddenFields.includes("expiryDate")),
       extractedConfidence: uploadExpiry && !uploadHiddenFields.includes("expiryDate") ? "Confirmed" : "Needs your check",
+      identityGroup: buildIdentityGroupAssignment(uploadIdentityRelation, uploadIdentityLabel),
       extractedFields: {
         fullName: uploadHiddenFields.includes("fullName") ? undefined : uploadNameField.trim() || undefined,
         careOf: uploadHiddenFields.includes("careOf") ? undefined : uploadExtractedFields.careOf?.trim() || undefined,
+        fatherName: uploadHiddenFields.includes("fatherName") ? undefined : uploadExtractedFields.fatherName?.trim() || undefined,
+        motherName: uploadHiddenFields.includes("motherName") ? undefined : uploadExtractedFields.motherName?.trim() || undefined,
+        gender: uploadHiddenFields.includes("gender") ? undefined : uploadExtractedFields.gender?.trim() || undefined,
+        email: uploadHiddenFields.includes("email") ? undefined : uploadExtractedFields.email?.trim() || undefined,
+        mobileNumber: uploadHiddenFields.includes("mobileNumber") ? undefined : uploadExtractedFields.mobileNumber?.trim() || undefined,
         address: uploadHiddenFields.includes("address") ? undefined : uploadAddressField.trim() || undefined,
         vehicleNumber: uploadHiddenFields.includes("vehicleNumber") ? undefined : uploadExtractedFields.vehicleNumber || undefined,
         documentNumber: uploadHiddenFields.includes("documentNumber") ? undefined : uploadExtractedFields.documentNumber || undefined,
@@ -2916,41 +3390,44 @@ export function MngWellDashboard() {
                       {t("Your papers, due dates, and reminders in one calm place.")}
                     </p>
 
-                    {activeDocs.length === 0 && (
-                      <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                        <Button
-                          variant="contained"
-                          size="small"
-                          disableElevation
-                          onClick={handleOpenUpload}
-                          startIcon={<UploadCloud className="h-4 w-4" />}
-                          sx={{
-                            backgroundColor: "#1557E8",
-                            textTransform: "none",
-                            fontWeight: 600,
-                            borderRadius: 2,
-                            "&:hover": { backgroundColor: "#071A42" },
-                          }}
-                        >
-                          {t("Upload First Paper")}
-                        </Button>
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          onClick={handleLoadSampleData}
-                          sx={{
-                            borderColor: "#E7EAF0",
-                            backgroundColor: "#FFFFFF",
-                            color: "#071A42",
-                            textTransform: "none",
-                            fontWeight: 600,
-                            borderRadius: 2,
-                          }}
-                        >
-                          {t("Try sample records")}
-                        </Button>
-                      </div>
-                    )}
+                    <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                      {activeDocs.length === 0 && (
+                        <>
+                          <Button
+                            variant="contained"
+                            size="small"
+                            disableElevation
+                            onClick={handleOpenUpload}
+                            startIcon={<UploadCloud className="h-4 w-4" />}
+                            sx={{
+                              backgroundColor: "#1557E8",
+                              textTransform: "none",
+                              fontWeight: 600,
+                              borderRadius: 2,
+                              "&:hover": { backgroundColor: "#071A42" },
+                            }}
+                          >
+                            {t("Upload First Paper")}
+                          </Button>
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={handleLoadSampleData}
+                            sx={{
+                              borderColor: "#E7EAF0",
+                              backgroundColor: "#FFFFFF",
+                              color: "#071A42",
+                              textTransform: "none",
+                              fontWeight: 600,
+                              borderRadius: 2,
+                            }}
+                          >
+                            {t("Try sample records")}
+                          </Button>
+                        </>
+                      )}
+                      {renderDemoInsuranceButton()}
+                    </div>
                   </div>
 
                   {/* 3 Clean Quick Action Cards */}
@@ -3310,7 +3787,8 @@ export function MngWellDashboard() {
                     <h1 className="text-2xl font-bold text-[#071A42]">{t("Documents & Folders")}</h1>
                     <p className="text-sm text-[#747B89]">{t("Organize your records into folders, confirm AI-extracted\n                      dates, and review any mismatches.")}</p>
                   </div>
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {renderDemoInsuranceButton()}
                     {selectedFolderId === "all" && <Button
                       variant="contained"
                       size="small"
@@ -3414,11 +3892,27 @@ export function MngWellDashboard() {
                       </Paper>
                       {mismatches.length > 0 && <Paper elevation={0} sx={{ border: "1px solid #FDE68A", borderRadius: 3, backgroundColor: "#FFFBEB", p: 2.5 }}>
                         <div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" /><div className="min-w-0 flex-1 space-y-3">
-                          <div><h2 className="text-sm font-bold text-[#071A42]">{t("Possible detail mismatches found across your files")}</h2><p className="mt-1 text-xs text-[#747B89]">{t("Check these values against the source documents. MngWell never changes them automatically.")}</p></div>
+                          <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-sm font-bold text-[#071A42]">{t("Possible detail mismatches found across your files")}</h2><p className="mt-1 text-xs text-[#747B89]">{t("Check these values against the source documents. MngWell never changes them automatically.")}</p></div><Button size="small" variant="outlined" onClick={() => setActiveTab("consistency")} sx={{ textTransform: "none", fontWeight: 600, borderRadius: 2, borderColor: "#F59E0B", color: "#92400E", backgroundColor: "#FFFFFF" }}>{t("Review & Resolve")}</Button></div>
                       <div className="space-y-3">{mismatches.map((m) => { const expanded = Boolean(expandedMismatches[m.id]); const entries = expanded ? m.entries : m.entries.slice(0, 2); return <div key={m.id} className="rounded-xl border border-amber-200 bg-white p-3"><p className="text-xs font-bold text-[#071A42]">{m.field} {t("differs")}</p><ul className="mt-2 space-y-2 text-xs">{entries.map((entry) => <li key={entry.docId} className="flex flex-col gap-0.5 border-t border-[#F1F3F7] pt-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"><button type="button" onClick={() => { setHighlightedDocId(entry.docId); const sourceDoc = documents.find((doc) => doc.id === entry.docId); if (sourceDoc) setSelectedFolderId(sourceDoc.folderId); }} className="text-left font-semibold text-[#1557E8] hover:underline">{entry.docTitle}</button><span className="break-words text-[#171C28]">{entry.value}</span></li>)}</ul>{m.entries.length > 2 && <Button size="small" onClick={() => setExpandedMismatches((prev) => ({ ...prev, [m.id]: !expanded }))} sx={{ mt: 1, px: 0, minWidth: 0, textTransform: "none" }}>{expanded ? t("Show less") : `${t("Show")} ${m.entries.length - 2} ${t("more")}`}</Button>}</div>; })}</div>
                         </div></div>
                       </Paper>}
                       </div>
+                      <ConsistencyDashboard
+                        report={effectiveConsistencyReport}
+                        loading={consistencyLoading}
+                        error={consistencyError}
+                        onRefresh={refreshConsistencyReport}
+                        onAssignIdentity={handleAssignIdentity}
+                        onResolveMismatch={handleResolveMismatch}
+                        onReopenResolution={handleReopenResolution}
+                        onCorrectOcr={handleCorrectOcr}
+                        onOpenDocument={(docId, folderId) => {
+                          const found = documents.find((doc) => String(doc.id) === String(docId));
+                          if (found) openDocumentDetails(found);
+                          else jumpToDocument(docId, folderId);
+                        }}
+                        t={t}
+                      />
                     </>
                   ) : (
                     <>
@@ -3508,6 +4002,28 @@ export function MngWellDashboard() {
                   </div>}
                 </div>
               </div>
+            )}
+
+            {activeTab === "consistency" && (
+              <ConsistencyDashboard
+                report={effectiveConsistencyReport}
+                loading={consistencyLoading}
+                error={consistencyError}
+                onRefresh={refreshConsistencyReport}
+                onAssignIdentity={handleAssignIdentity}
+                onResolveMismatch={handleResolveMismatch}
+                onReopenResolution={handleReopenResolution}
+                onCorrectOcr={handleCorrectOcr}
+                onOpenDocument={(docId, folderId) => {
+                  const found = documents.find((d) => String(d.id) === String(docId));
+                  if (found) {
+                    openDocumentDetails(found);
+                  } else {
+                    jumpToDocument(docId, folderId);
+                  }
+                }}
+                t={t}
+              />
             )}
 
             {activeTab === "graph" && (
@@ -5018,6 +5534,23 @@ export function MngWellDashboard() {
                 </TextField>
               </div>
 
+                <TextField
+                  select
+                  label={t("Document belongs to")}
+                  size="small"
+                  fullWidth
+                  value={uploadIdentityRelation}
+                  onChange={(e) => { setUploadIdentityRelation(e.target.value); setUploadIdentityLabel(''); }}
+                  helperText={t("Group documents by person so family records are never mixed up")}
+                >
+                  {IDENTITY_RELATION_OPTIONS.map((opt) => (
+                    <MenuItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <PersonIdentityChoice relation={uploadIdentityRelation} people={consistencyReport?.people} value={uploadIdentityLabel} onChange={setUploadIdentityLabel} t={t} />
+
               {!uploadHiddenFields.includes("expiryDate") && <div className="flex items-start gap-2">
                 <TextField
                   label={t("Expiry / validity date")}
@@ -5044,8 +5577,18 @@ export function MngWellDashboard() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {[
-                  ["fullName", "Name"], ["careOf", "Care Of (C/O)"], ["dateOfBirth", "Date of birth"], ["age", "Age"],
-                  ["address", "Address"], ["documentNumber", "Document number"], ["vehicleNumber", "Vehicle number"],
+                  ["fullName", "Name"],
+                  ["careOf", "Care Of (C/O)"],
+                  ["fatherName", "Father's Name"],
+                  ["motherName", "Mother's Name"],
+                  ["gender", "Gender"],
+                  ["email", "Email"],
+                  ["mobileNumber", "Mobile Number"],
+                  ["dateOfBirth", "Date of birth"],
+                  ["age", "Age"],
+                  ["address", "Address"],
+                  ["documentNumber", "Document number"],
+                  ["vehicleNumber", "Vehicle number"],
                 ].filter(([key]) => !uploadHiddenFields.includes(key) && ((DOC_TYPE_FIELDS[uploadType || "Other"] || []).includes(key) || uploadExtraFields.includes(key))).map(([key, label]) => {
                   const value = key === "fullName" ? uploadNameField : key === "address" ? uploadAddressField : uploadExtractedFields[key] ?? "";
                   return <div key={key} className="flex min-w-0 items-start gap-1">
@@ -5120,10 +5663,42 @@ export function MngWellDashboard() {
               <h3 className="text-sm font-semibold text-[#071A42]">{t("Extracted details")}</h3>
               <div className="grid grid-cols-1 gap-x-2 gap-y-1 sm:grid-cols-2">
               <TextField className="sm:col-span-2" label={t("File name")} size="small" fullWidth value={detailTitle} onChange={(e) => setDetailTitle(e.target.value)} helperText={t("Rename this file")} />
+              <TextField
+                select
+                className="sm:col-span-2"
+                label={t("Document belongs to")}
+                size="small"
+                fullWidth
+                value={detailIdentityRelation}
+                onChange={(e) => { setDetailIdentityChanged(true); setDetailIdentityRelation(e.target.value); setDetailIdentityLabel(''); }}
+                helperText={t("Compare this document only with others belonging to the same person")}
+              >
+                {IDENTITY_RELATION_OPTIONS.map((opt) => (
+                  <MenuItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <PersonIdentityChoice relation={detailIdentityRelation} people={consistencyReport?.people} value={detailIdentityLabel} onChange={(value) => { setDetailIdentityChanged(true); setDetailIdentityLabel(value); }} t={t} />
               <TextField className="sm:col-span-2" label={t("Expiry / validity date")} type="date" size="small" fullWidth value={detailExpiry} slotProps={{ inputLabel: { shrink: true } }} helperText={detailExpiry ? "Review or edit" : "Not found"} onChange={(e) => setDetailExpiry(e.target.value)} />
-              {[["fullName", "Name"], ["careOf", "Care Of (C/O)"], ["dateOfBirth", "Date of birth"], ["age", "Age"], ["address", "Address"], ["documentNumber", "Document number"], ["vehicleNumber", "Vehicle number"]].filter(([key]) => !detailHiddenFields.includes(key)).map(([key, label]) => {
+              {[
+                ["fullName", "Name"],
+                ["careOf", "Care Of (C/O)"],
+                ["fatherName", "Father's Name"],
+                ["motherName", "Mother's Name"],
+                ["gender", "Gender"],
+                ["email", "Email"],
+                ["mobileNumber", "Mobile Number"],
+                ["dateOfBirth", "Date of birth"],
+                ["age", "Age"],
+                ["address", "Address"],
+                ["documentNumber", "Document number"],
+                ["vehicleNumber", "Vehicle number"],
+              ].filter(([key]) => !detailHiddenFields.includes(key)).map(([key, label]) => {
                 const value = key === "age" ? calculateAgeFromDob(detailFields.dateOfBirth) ?? "" : detailFields[key] || "";
-                return <div key={key} className="flex min-w-0 items-start gap-1"><TextField label={t(label)} type={key === "dateOfBirth" ? "date" : "text"} size="small" fullWidth value={value} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={value !== "" ? t("Review or edit") : t("Not found")} onChange={(e) => key !== "age" && setDetailFields((prev) => ({ ...prev, [key]: e.target.value }))} /><IconButton aria-label={`Delete ${label} field`} onClick={() => { setDetailHiddenFields((prev) => [...prev, key]); setDetailFields((prev) => ({ ...prev, [key]: "" })); }} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton></div>;
+                const origVal = detailDoc?.originalOcrFields?.[key] ? String(detailDoc.originalOcrFields[key]).trim() : "";
+                const ocrDiffers = origVal && String(value).trim() && origVal !== String(value).trim();
+                return <div key={key} className="flex min-w-0 items-start gap-1"><TextField label={t(label)} type={key === "dateOfBirth" ? "date" : "text"} size="small" fullWidth value={value} slotProps={{ input: { readOnly: key === "age" }, inputLabel: key === "dateOfBirth" ? { shrink: true } : undefined }} helperText={ocrDiffers ? `Edited · Original OCR: ${origVal}` : value !== "" ? t("Review or edit") : t("Not found")} onChange={(e) => key !== "age" && setDetailFields((prev) => ({ ...prev, [key]: e.target.value }))} /><IconButton aria-label={`Delete ${label} field`} onClick={() => { setDetailHiddenFields((prev) => [...prev, key]); setDetailFields((prev) => ({ ...prev, [key]: "" })); }} size="small" sx={{ mt: 0.5 }}><Trash2 className="h-4 w-4" /></IconButton></div>;
               })}
               {detailCustomFields.map((field, index) => <div key={field.id} className="col-span-full flex min-w-0 items-start gap-1">
                 <TextField sx={{ minWidth: 0, flex: 1 }} label={field.isNaming ? "Field name" : field.name} size="small" fullWidth value={field.isNaming ? field.name : field.value} placeholder={field.isNaming ? "Enter detail name" : "Enter value"} onChange={(e) => setDetailCustomFields((prev) => prev.map((item, i) => i === index ? { ...item, [item.isNaming ? "name" : "value"]: e.target.value } : item))} />

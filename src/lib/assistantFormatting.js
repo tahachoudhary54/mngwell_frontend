@@ -91,6 +91,122 @@ function repairMarkdownTables(markdown) {
   return output.join("\n");
 }
 
+function cleanProceduralFormattingAndDedupe(markdown) {
+  const separatorPattern = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
+  const lines = String(markdown || "").split("\n");
+
+  const cleanedTableLines = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (separatorPattern.test(line)) {
+      const prev = cleanedTableLines[cleanedTableLines.length - 1] || "";
+      if (!prev.includes("|") || !prev.trim()) continue;
+    }
+    cleanedTableLines.push(line);
+  }
+
+  const dedupedLines = [];
+  const orderedByIndent = new Map();
+  const bulletsByIndent = new Map();
+  const clearIndentLevelsAtOrBelow = (minIndent) => {
+    for (const key of orderedByIndent.keys()) {
+      if (key >= minIndent) orderedByIndent.delete(key);
+    }
+    for (const key of bulletsByIndent.keys()) {
+      if (key >= minIndent) bulletsByIndent.delete(key);
+    }
+  };
+
+  for (const rawLine of cleanedTableLines) {
+    const line = rawLine.replace(
+      /^(\s*)\d+[.)]\s+(?:(?:\d+[.)]|step\s*\d+\s*[:.)-])\s+)+/i,
+      "$11. "
+    );
+
+    const ordMatch = line.match(/^(\s*)(\d+)[.)]\s+(.+)$/);
+    if (ordMatch) {
+      const [, indent, , body] = ordMatch;
+      const level = indent.length;
+      const key = body.toLowerCase().replace(/\s+/g, " ").trim();
+      for (const depth of orderedByIndent.keys()) {
+        if (depth > level) orderedByIndent.delete(depth);
+      }
+      for (const depth of bulletsByIndent.keys()) {
+        if (depth >= level) bulletsByIndent.delete(depth);
+      }
+      let state = orderedByIndent.get(level);
+      if (!state) {
+        state = { count: 0, seen: new Set() };
+        orderedByIndent.set(level, state);
+      }
+      if (state.seen.has(key)) continue;
+      state.seen.add(key);
+      state.count += 1;
+      dedupedLines.push(`${indent}${state.count}. ${body}`);
+      continue;
+    }
+
+    const bulletMatch = line.match(/^(\s*)[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      const level = bulletMatch[1].length;
+      const key = bulletMatch[2].toLowerCase().replace(/\s+/g, " ").trim();
+      if (level === 0 && !orderedByIndent.has(0)) {
+        clearIndentLevelsAtOrBelow(1);
+      } else {
+        for (const depth of orderedByIndent.keys()) {
+          if (depth > level) orderedByIndent.delete(depth);
+        }
+      }
+      let seenSet = bulletsByIndent.get(level);
+      if (!seenSet) {
+        seenSet = new Set();
+        bulletsByIndent.set(level, seenSet);
+      }
+      if (seenSet.has(key)) continue;
+      seenSet.add(key);
+      dedupedLines.push(line);
+      continue;
+    }
+
+    if (line.trim() !== "") {
+      const leadingSpaces = line.match(/^(\s*)/)[1].length;
+      clearIndentLevelsAtOrBelow(leadingSpaces > 0 ? leadingSpaces : 0);
+    }
+    dedupedLines.push(line);
+  }
+
+  const sections = [];
+  let current = { heading: null, headingKey: "", lines: [] };
+  for (const line of dedupedLines) {
+    const isHeading = /^(?:#{1,4}\s+\S|\*\*[^*\n]{2,80}\*\*\s*(?:\*\([^)\n]+\)\*)?\s*$)/.test(line.trim());
+    if (isHeading && (current.heading || current.lines.some((l) => l.trim()))) {
+      sections.push(current);
+      current = { heading: line, headingKey: line.toLowerCase().replace(/[^a-z0-9]+/g, ""), lines: [] };
+    } else if (isHeading && !current.heading) {
+      current.heading = line;
+      current.headingKey = line.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    } else {
+      current.lines.push(line);
+    }
+  }
+  if (current.heading || current.lines.some((l) => l.trim())) {
+    sections.push(current);
+  }
+
+  const seenSections = new Set();
+  const finalBlocks = [];
+  for (const sec of sections) {
+    const bodyText = sec.lines.join("\n").trim();
+    const sig = `${sec.headingKey}::${bodyText.toLowerCase().replace(/\s+/g, " ")}`;
+    if (sec.headingKey && seenSections.has(sig)) continue;
+    if (sec.headingKey) seenSections.add(sig);
+    if (sec.heading) finalBlocks.push(sec.heading);
+    if (bodyText) finalBlocks.push(bodyText);
+  }
+
+  return finalBlocks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** Normalizes older/API-generated HTML-like assistant text before Markdown parsing. */
 export function normalizeAssistantMarkup(answer) {
   let text = decodeHtmlEntities(answer).replace(/\r\n?/g, "\n");
@@ -123,5 +239,5 @@ export function normalizeAssistantMarkup(answer) {
     .replace(/\n[ \t]+/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return repairMarkdownTables(text);
+  return cleanProceduralFormattingAndDedupe(repairMarkdownTables(text));
 }

@@ -53,6 +53,7 @@ export function AiOcrScanExperience({
   const extractedRows = [
     { label: "Document type", value: ocrResult?.docType || "" },
     { label: "Holder name", value: fields.fullName || "" },
+    { label: "Mobile Number", value: fields.mobileNumber || "" },
     { label: "Document number", value: fields.documentNumber || "" },
     { label: "Date of birth", value: fields.dateOfBirth || "" },
     { label: "Expiry date", value: fields.expiryDate || "" },
@@ -358,6 +359,7 @@ export function AiOcrScanExperience({
                   {[
                     "Document type",
                     "Holder name",
+                    "Mobile Number",
                     "Document number",
                     "Date of birth",
                     "Expiry date",
@@ -373,7 +375,7 @@ export function AiOcrScanExperience({
                     >
                       <ListItem
                         disableGutters
-                        divider={idx < 4}
+                        divider={idx < 5}
                         sx={{ py: 1.25, borderColor: "#E7EAF0" }}
                         secondaryAction={
                           <span className="inline-block h-2.5 w-20 animate-pulse rounded-full bg-[#E7EAF0]" />

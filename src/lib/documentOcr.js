@@ -12,16 +12,107 @@ export const DOCUMENT_TYPES = [
 
 // Fields appropriate for each document type
 export const DOC_TYPE_FIELDS = {
-  "Aadhaar Card": ["fullName", "careOf", "dateOfBirth", "age", "address", "documentNumber"],
-  Passport: ["fullName", "careOf", "dateOfBirth", "age", "address", "documentNumber", "expiryDate"],
-  "Driving Licence": ["fullName", "careOf", "dateOfBirth", "age", "address", "documentNumber", "expiryDate"],
-  Insurance: ["fullName", "careOf", "documentNumber", "vehicleNumber", "address", "expiryDate"],
-  Warranty: ["fullName", "careOf", "documentNumber", "expiryDate"],
-  "Vehicle Record": ["fullName", "careOf", "vehicleNumber", "address", "expiryDate"],
-  Other: ["fullName", "careOf", "documentNumber", "dateOfBirth", "age", "address", "expiryDate"],
+  "Aadhaar Card": ["fullName", "careOf", "fatherName", "motherName", "gender", "email", "mobileNumber", "dateOfBirth", "age", "address", "documentNumber"],
+  Passport: ["fullName", "careOf", "fatherName", "motherName", "gender", "email", "mobileNumber", "dateOfBirth", "age", "address", "documentNumber", "expiryDate"],
+  "Driving Licence": ["fullName", "careOf", "fatherName", "gender", "mobileNumber", "dateOfBirth", "age", "address", "documentNumber", "expiryDate"],
+  Insurance: ["fullName", "careOf", "email", "mobileNumber", "documentNumber", "vehicleNumber", "address", "expiryDate"],
+  Warranty: ["fullName", "careOf", "email", "mobileNumber", "documentNumber", "expiryDate"],
+  "Vehicle Record": ["fullName", "careOf", "mobileNumber", "vehicleNumber", "address", "expiryDate"],
+  Other: ["fullName", "careOf", "fatherName", "motherName", "gender", "email", "mobileNumber", "documentNumber", "dateOfBirth", "age", "address", "expiryDate"],
 };
 
 const CARE_OF_MARKER = /^(?:c\s*\/\s*o|c\.o\.?|co(?=:|$)|care\s+of)(?=\s|:|-|$)\s*[:\-]?\s*/i;
+
+const DEVANAGARI_DIGITS = {
+  "०": "0",
+  "१": "1",
+  "२": "2",
+  "३": "3",
+  "४": "4",
+  "५": "5",
+  "६": "6",
+  "७": "7",
+  "८": "8",
+  "९": "9",
+};
+
+function toAsciiDigits(text) {
+  return String(text || "").replace(/[०-९]/g, (ch) => DEVANAGARI_DIGITS[ch] || ch);
+}
+
+const MOBILE_LABEL_SOURCE = String.raw`(?:mobile\s*(?:no\.?|number)?|mob\.?\s*(?:no\.?|number)?|phone\s*\/\s*mobile|mobile\s*\/\s*phone|(?:tele)?phone\s*(?:no\.?|number)?|contact\s*(?:no\.?|number)?|tel\.?\s*(?:no\.?|number)?|ph\.?\s*(?:no\.?|number)?|मोबाइल\s*(?:नंबर|नं\.?)?|मोबाईल\s*(?:नंबर|नं\.?)?)`;
+const MOBILE_LABEL_PREFIX_RE = new RegExp(`(?:^|[^\\p{L}\\d])${MOBILE_LABEL_SOURCE}(?:\\s*[:\\-–—=.]|\\s+(?=[+(0-9०-९]))\\s*`, "iu");
+const STANDALONE_MOBILE_LABEL_RE = new RegExp(`^${MOBILE_LABEL_SOURCE}\\s*[:\\-–—=.]?$`, "iu");
+const NON_PHONE_LINE_RE = /\b(?:aadhaar|aadhar|uidai|vid|pan\b|passport|driving\s*licen[cs]e|dl\s*no|policy\s*no|vehicle\s*no|reg(?:istration)?\s*no|chassis|engine|account\s*no|ifsc|gst|cin|serial\s*no|pin\s*code|pincode|dob|date\s+of\s+birth)\b/i;
+
+function normalizeMobileCandidate(rawCandidate, exclusions = []) {
+  const ascii = toAsciiDigits(rawCandidate).trim();
+  if (!ascii) return "";
+  if (/[A-Za-z]/.test(ascii)) return "";
+  if (/^\d{4}[\s-]\d{4}[\s-]\d{4}$/.test(ascii)) return "";
+
+  const compact = ascii.replace(/[\s().-]+/g, "");
+  if (!/^\+?\d+$/.test(compact)) return "";
+
+  let tenDigit = "";
+  const plus91 = compact.match(/^\+91([6-9]\d{9})$/);
+  const code91 = compact.match(/^91([6-9]\d{9})$/);
+  const leadingZero = compact.match(/^0([6-9]\d{9})$/);
+  const bare10 = compact.match(/^([6-9]\d{9})$/);
+
+  if (plus91) tenDigit = plus91[1];
+  else if (code91) tenDigit = code91[1];
+  else if (leadingZero) tenDigit = leadingZero[1];
+  else if (bare10) tenDigit = bare10[1];
+  else return "";
+
+  const excludedDigits = (Array.isArray(exclusions) ? exclusions : [exclusions])
+    .map((v) => toAsciiDigits(v).replace(/\D/g, ""))
+    .filter(Boolean);
+  if (excludedDigits.some((digits) => digits === tenDigit || (digits.length >= 11 && digits.includes(tenDigit)))) {
+    return "";
+  }
+
+  return `+91 ${tenDigit}`;
+}
+
+export function extractMobileNumberFromText(ocrText, exclusions = []) {
+  const text = toAsciiDigits(ocrText);
+  if (!text.trim()) return "";
+
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const longIdMatches = text.match(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4,}\b/g) || [];
+  const blockedIds = [...exclusions, ...longIdMatches];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    let afterLabel = "";
+
+    const labelMatch = line.match(MOBILE_LABEL_PREFIX_RE);
+    if (labelMatch) {
+      afterLabel = line.slice(labelMatch.index + labelMatch[0].length).trim();
+    } else if (STANDALONE_MOBILE_LABEL_RE.test(line) && i + 1 < lines.length) {
+      afterLabel = lines[i + 1].trim();
+    }
+
+    if (!afterLabel) continue;
+    const segment = afterLabel.split(/[|;]|(?=\b(?:aadhaar|aadhar|pan|dob|date\s+of\s+birth|email|address|uid|vid|policy)\b)/i)[0].trim();
+    const tokenMatch = segment.match(/(?:\+?\s*91[\s().-]*|0\s*)?\d(?:[\d\s().-]{8,18}\d)/);
+    if (!tokenMatch) continue;
+    const normalized = normalizeMobileCandidate(tokenMatch[0], exclusions);
+    if (normalized) return normalized;
+  }
+
+  for (const line of lines) {
+    if (NON_PHONE_LINE_RE.test(line)) continue;
+    const intlMatch = line.match(/(?:^|\s)(\+91[\s().-]*[6-9](?:[\d\s().-]{8,14}\d))(?=\s|$|[.,;])/);
+    if (!intlMatch) continue;
+    const normalized = normalizeMobileCandidate(intlMatch[1], blockedIds);
+    if (normalized) return normalized;
+  }
+
+  return "";
+}
 
 export function separateCareOfFromAddress(rawAddress, existingCareOf = "") {
   const postalLines = [];
@@ -365,7 +456,7 @@ export function extractFieldsFromText(rawText, docType) {
   if (addrIdx !== -1) {
     const collected = [];
     for (let i = addrIdx; i < Math.min(lines.length, addrIdx + 4); i++) {
-      if (i > addrIdx && /^(?:dob|date\s+of\s+birth|gender|sex|uid|aadhaar\s+no|mobile)\b/i.test(lines[i])) break;
+      if (i > addrIdx && /^(?:dob|date\s+of\s+birth|gender|sex|uid|aadhaar\s+no|mob(?:ile)?|phone|contact|tel(?:ephone)?|मोबाइल|मोबाईल)\b/i.test(lines[i])) break;
       const cleaned = lines[i].replace(/^address[:\s-]*/i, "").trim();
       if (cleaned) collected.push(cleaned);
       if (/\b\d{6}\b/.test(lines[i])) break;
@@ -374,9 +465,13 @@ export function extractFieldsFromText(rawText, docType) {
   }
   const separatedAddress = separateCareOfFromAddress(address);
 
+  // 8. Mobile / Phone Number
+  const mobileNumber = extractMobileNumberFromText(rawText);
+
   return {
     fullName,
     careOf: separatedAddress.careOf,
+    mobileNumber,
     dateOfBirth,
     age: calculateAgeFromDob(dateOfBirth),
     address: separatedAddress.address,
