@@ -165,7 +165,7 @@ export function DocumentRelationshipGraph({
       });
       setLinkTargetId("");
       await loadGraph();
-      onBanner?.({ type: "success", text: "Documents linked in your graph." });
+      onBanner?.({ type: "success", text: t("Documents linked in your graph.") });
     } catch (err) {
       onBanner?.({ type: "error", text: err.message });
     } finally {
@@ -181,7 +181,7 @@ export function DocumentRelationshipGraph({
         method: "DELETE",
       });
       await loadGraph();
-      onBanner?.({ type: "info", text: "Manual link removed." });
+      onBanner?.({ type: "info", text: t("Manual link removed.") });
     } catch (err) {
       onBanner?.({ type: "error", text: err.message });
     } finally {
@@ -330,7 +330,7 @@ export function DocumentRelationshipGraph({
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E7EAF0] bg-[#F8F9FC] px-4 py-2.5 text-xs text-[#747B89]">
               <span>
-                {graph.nodes.length}{t("records ·")}{filteredEdges.length}{t("connections")}</span>
+                {graph.nodes.length} {t("records ·")} {filteredEdges.length} {t("connections")}</span>
               <span>{t("Click any node to inspect or link")}</span>
             </div>
 
@@ -418,7 +418,7 @@ export function DocumentRelationshipGraph({
                         fill="#747B89"
                         fontSize="10"
                       >
-                        {node.docType}
+                        {t(node.docType)}
                       </text>
                     </g>
                   );
@@ -455,8 +455,7 @@ export function DocumentRelationshipGraph({
                     <h3 className="mt-2 truncate text-base font-semibold text-[#071A42]">
                       {selectedNode.title}
                     </h3>
-                    <p className="text-xs text-[#747B89]">{t("Folder:")}{selectedNode.folderName}
-                      {selectedNode.expiryDate ? ` · Expiry: ${selectedNode.expiryDate}` : ""}
+                    <p className="text-xs text-[#747B89]">{t("Folder:")} {t(selectedNode.folderName)}{selectedNode.expiryDate ? ` · ${t("Expiry:")} ${selectedNode.expiryDate}` : ""}
                     </p>
                   </div>
                   <Button
@@ -499,7 +498,7 @@ export function DocumentRelationshipGraph({
                                 {other.title}
                               </span>
                               <span className="mt-0.5 block truncate text-[11px] text-[#747B89]">
-                                {EDGE_LABELS[edge.kind] || edge.kind}{t(":")}{edge.reason}
+                                {t(EDGE_LABELS[edge.kind] || edge.kind)}{t(":")}{edge.reason}
                               </span>
                             </button>
                             {edge.kind === "manual" && (

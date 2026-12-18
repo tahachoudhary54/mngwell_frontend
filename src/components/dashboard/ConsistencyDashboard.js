@@ -374,49 +374,56 @@ export function ConsistencyDashboard({
         <Paper
           elevation={0}
           sx={{
-            border: "1px solid #C7D7FE",
-            borderRadius: 2,
-            p: 1.5,
-            backgroundColor: "#F5F8FF",
+            border: "1px solid #D8E3F8",
+            borderRadius: 3,
+            p: { xs: 2, sm: 2.5 },
+            background: "linear-gradient(145deg, #F8FAFF 0%, #F2F6FF 100%)",
           }}
         >
-          <div className="flex items-start gap-2">
-            <Users className="mt-0.5 h-5 w-5 shrink-0 text-[#1557E8]" />
-            <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E9F0FF] text-[#1557E8]">
+              <Users className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-4">
               <div>
-                <h2 className="text-sm font-bold text-[#071A42]">
-                  {t("Identify Document Owners")} ({unassignedDocuments.length})
-                </h2>
-                <p className="mt-1 text-xs text-[#596273]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold tracking-tight text-[#071A42]">
+                    {t("Identify Document Owners")}
+                  </h2>
+                  <span className="rounded-full border border-[#D8E3F8] bg-white px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#536A91]">
+                    {unassignedDocuments.length} {t("to review")}
+                  </span>
+                </div>
+                <p className="mt-1 max-w-4xl text-sm leading-5 text-[#596B87]">
                   {t("MngWell never assumes all documents belong to one person. Assign who each document belongs to so only records of the same person are compared.")}
                 </p>
               </div>
-              <div className="grid gap-2 md:grid-cols-2">
+              <div className="grid gap-3 xl:grid-cols-2">
                 {unassignedDocuments.map((doc) => (
                   <div
                     key={doc.docId}
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[#DCE6FA] bg-white p-2.5"
+                    className="grid min-w-0 gap-3 rounded-2xl border border-[#E1E8F4] bg-white p-3.5 shadow-[0_1px_3px_rgba(16,36,74,0.04)] transition-colors hover:border-[#C5D5F2] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] sm:items-center sm:p-4"
                   >
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={() => onOpenDocument?.(doc.docId, doc.folderId)}
-                        className="truncate text-left text-sm font-bold text-[#1557E8] hover:underline"
+                        className="block w-full truncate text-left text-[15px] font-semibold text-[#123B9B] hover:text-[#1557E8] hover:underline focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1557E8]"
                       >
                         {doc.title}
                       </button>
-                      <p className="text-xs text-[#747B89]">
+                      <p className="mt-1 break-words text-xs leading-5 text-[#667085]">
                         {doc.docType}
                         {doc.fullName ? ` · ${doc.fullName}` : ""}
                         {doc.dateOfBirth ? ` · DOB ${doc.dateOfBirth}` : ""}
                       </p>
                       {doc.suggestion?.reason && (
-                        <p className="mt-1 text-[11px] font-medium text-[#123B9B]">
-                          Hint: {doc.suggestion.reason}
+                        <p className="mt-2 rounded-lg bg-[#F4F7FF] px-2.5 py-1.5 text-xs leading-5 text-[#536A91]">
+                          <span className="font-semibold text-[#123B9B]">{t("Suggested match")}:</span> {doc.suggestion.reason}
                         </p>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="grid min-w-0 grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                       <TextField
                         select
                         size="small"
@@ -430,7 +437,7 @@ export function ConsistencyDashboard({
                             label: current[doc.docId]?.relation === e.target.value ? current[doc.docId]?.label || '' : '',
                           },
                         }))}
-                        sx={{ minWidth: 145, maxWidth: "100%" }}
+                        sx={{ minWidth: 0, width: "100%", "& .MuiOutlinedInput-root": { borderRadius: 2.5, backgroundColor: "#FFFFFF" } }}
                       >
                         {IDENTITY_RELATION_OPTIONS.map((opt) => (
                           <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
@@ -456,7 +463,7 @@ export function ConsistencyDashboard({
                           identityDrafts[doc.docId]?.relation || "unknown",
                           identityDrafts[doc.docId]?.label || ""
                         )}
-                        sx={{ textTransform: "none", whiteSpace: "nowrap" }}
+                        sx={{ minHeight: 40, px: 1.5, borderRadius: 2.5, textTransform: "none", whiteSpace: "nowrap", fontWeight: 600, borderColor: "#C8D7F4", color: "#1557E8", "&:hover": { borderColor: "#1557E8", backgroundColor: "#F5F8FF" } }}
                       >
                         {(identityDrafts[doc.docId]?.relation || "unknown") === "unknown"
                           ? t("Leave unassigned")

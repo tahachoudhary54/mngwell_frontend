@@ -16,6 +16,11 @@ import {
   setFolderUnlockSession,
 } from "@/lib/api";
 import { buildUnauthenticatedAssistantReply } from "@/lib/assistantPreview";
+import {
+  appendSpeechTranscript,
+  createSpeechRecognitionSession,
+  getSpeechRecognitionConstructor,
+} from "@/lib/speechRecognition";
 import { useLanguage } from "@/lib/i18n";
 import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
@@ -83,6 +88,8 @@ import {
   FolderLock,
   ShieldAlert,
   Settings,
+  Mic,
+  Square,
 } from "lucide-react";
 import {
   PLANS_CONFIG,
@@ -242,6 +249,12 @@ const cancelActionSx = {
     backgroundColor: "#1557E8 !important",
   },
 };
+
+function formatExpiryPhrase(daysLeft, t) {
+  if (daysLeft === 0) return t("Expires today");
+  if (daysLeft === 1) return t("Expires in 1 day");
+  return `${t("Expires in")} ${daysLeft} ${t("days")}`;
+}
 
 function getExpiryGroup(expiryDate) {
   if (!expiryDate) return "up-to-date";
@@ -562,6 +575,10 @@ export function MngWellDashboard() {
   const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
   const [clearChatHistoryOpen, setClearChatHistoryOpen] = useState(false);
   const chatScrollRef = useRef(null);
+  const voiceRecognitionRef = useRef(null);
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceMessage, setVoiceMessage] = useState(null);
 
   // Security Password & Folder Protection state
   const [securityStatus, setSecurityStatus] = useState(null);
@@ -772,10 +789,9 @@ export function MngWellDashboard() {
         }
         if (dueWebsiteReminders.length) {
           const firstReminder = dueWebsiteReminders[0];
-          setRenewalToast(`${firstReminder.title} expires ${firstReminder.daysLeft === 0 ? "today" : `in ${firstReminder.daysLeft} day${firstReminder.daysLeft === 1 ? "" : "s"}`}.`);
           setBanner({
             type: "warning",
-            text: `Renewal reminder: "${firstReminder.title}" is due ${firstReminder.daysLeft === 0 ? "today" : `in ${firstReminder.daysLeft} day${firstReminder.daysLeft === 1 ? "" : "s"}`}.${dueWebsiteReminders.length > 1 ? ` ${dueWebsiteReminders.length - 1} more reminder${dueWebsiteReminders.length > 2 ? "s" : ""} also due.` : ""}`,
+            text: `${t("Renewal reminder:")} "${firstReminder.title}" ${formatExpiryPhrase(firstReminder.daysLeft, t)}.${dueWebsiteReminders.length > 1 ? ` ${dueWebsiteReminders.length - 1} ${t(dueWebsiteReminders.length > 2 ? "more reminders" : "more reminder")} ${t("also due.")}` : ""}`,
           });
         }
 
@@ -804,6 +820,58 @@ export function MngWellDashboard() {
       behavior: "smooth",
     });
   }, [activeTab, aiLoading, chatHistory]);
+
+  useEffect(() => {
+    setSpeechSupported(Boolean(getSpeechRecognitionConstructor(window)));
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === "assistant" || !voiceRecognitionRef.current) return;
+    voiceRecognitionRef.current.cleanup();
+    voiceRecognitionRef.current = null;
+    setVoiceListening(false);
+    setVoiceMessage(null);
+  }, [activeTab]);
+
+  useEffect(() => () => {
+    voiceRecognitionRef.current?.cleanup();
+    voiceRecognitionRef.current = null;
+  }, []);
+
+  const toggleVoiceInput = () => {
+    if (voiceListening) {
+      voiceRecognitionRef.current?.stop();
+      return;
+    }
+
+    const Recognition = getSpeechRecognitionConstructor(window);
+    if (!Recognition) {
+      setVoiceMessage({ type: "error", text: t("Voice input is not supported in this browser.") });
+      return;
+    }
+
+    voiceRecognitionRef.current?.cleanup();
+    setVoiceMessage(null);
+    let receivedTranscript = false;
+    const session = createSpeechRecognitionSession(Recognition, {
+      language: uiLocale,
+      onTranscript: (transcript) => {
+        receivedTranscript = true;
+        setQuestion((current) => appendSpeechTranscript(current, transcript));
+      },
+      onListeningChange: (listening) => {
+        setVoiceListening(listening);
+        if (listening) {
+          setVoiceMessage({ type: "listening", text: t("Listening. Speak now, then tap the microphone to stop.") });
+        } else if (receivedTranscript) {
+          setVoiceMessage({ type: "success", text: t("Speech added to your draft. Review it before sending.") });
+        }
+      },
+      onError: (message) => setVoiceMessage({ type: "error", text: t(message) }),
+    });
+    voiceRecognitionRef.current = session;
+    if (!session.start()) voiceRecognitionRef.current = null;
+  };
 
   const handleSignOut = () => {
     clearToken();
@@ -891,11 +959,17 @@ export function MngWellDashboard() {
       const matchFolder =
         selectedFolderId === "all" || doc.folderId === selectedFolderId;
       const q = searchQuery.trim().toLowerCase();
-      const matchSearch =
-        !q ||
-        doc.title.toLowerCase().includes(q) ||
-        doc.docType.toLowerCase().includes(q) ||
-        (doc.extractedFields?.documentNumber || "").toLowerCase().includes(q);
+      const searchable = [
+        doc.title,
+        doc.docType,
+        ...Object.values(doc.extractedFields || {}).flatMap((value) =>
+          Array.isArray(value) ? value : [value]
+        ),
+      ]
+        .filter((value) => typeof value === "string" || typeof value === "number")
+        .join(" ")
+        .toLowerCase();
+      const matchSearch = !q || searchable.includes(q);
       return matchFolder && matchSearch;
     });
   }, [activeDocs, selectedFolderId, searchQuery]);
@@ -1003,6 +1077,7 @@ export function MngWellDashboard() {
         setSelectedFolderId("all");
         setActiveTab("documents");
         setSearchFocused(false);
+        setSearchActiveIndex(-1);
       }
     }
   };
@@ -1684,11 +1759,8 @@ export function MngWellDashboard() {
       setDocuments((prev) => prev.map((doc) => doc.id === detailDoc.id ? updated : doc));
       const currentWebsiteReminders = await refreshWebsiteReminders();
       const reminderDue = currentWebsiteReminders.find((reminder) => reminder.id === detailDoc.id);
-      if (reminderDue) {
-        setRenewalToast(`${updated.title} expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.`);
-      }
       setBanner(reminderDue
-        ? { type: "warning", text: `Website renewal reminder: "${updated.title}" expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.` }
+        ? { type: "warning", text: `${t("Website renewal reminder:")} "${updated.title}" ${formatExpiryPhrase(reminderDue.daysLeft, t)}.` }
         : { type: "success", text: `Details for "${updated.title}" saved.` });
       setDetailDoc(null);
       setActiveTab("documents");
@@ -2105,11 +2177,8 @@ export function MngWellDashboard() {
     );
     const currentWebsiteReminders = await refreshWebsiteReminders();
     const reminderDue = currentWebsiteReminders.find((reminder) => reminder.id === docId);
-    if (reminderDue) {
-      setRenewalToast(`${reminderDue.title} expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.`);
-    }
     setBanner(reminderDue
-      ? { type: "warning", text: `Website renewal reminder: "${reminderDue.title}" expires ${reminderDue.daysLeft === 0 ? "today" : `in ${reminderDue.daysLeft} day${reminderDue.daysLeft === 1 ? "" : "s"}`}.` }
+      ? { type: "warning", text: `${t("Website renewal reminder:")} "${reminderDue.title}" ${formatExpiryPhrase(reminderDue.daysLeft, t)}.` }
       : { type: "success", text: "Expiry date confirmed and reminders updated." });
   };
 
@@ -2158,10 +2227,9 @@ export function MngWellDashboard() {
         const newlyDue = reminders.filter((reminder) => !previousIds.has(reminder.id));
         if (newlyDue.length) {
           const first = newlyDue[0];
-          setRenewalToast(`${first.title} expires ${first.daysLeft === 0 ? "today" : `in ${first.daysLeft} day${first.daysLeft === 1 ? "" : "s"}`}.`);
           setBanner({
             type: "warning",
-            text: `Renewal reminder: "${first.title}" is due ${first.daysLeft === 0 ? "today" : `in ${first.daysLeft} day${first.daysLeft === 1 ? "" : "s"}`}.${newlyDue.length > 1 ? ` ${newlyDue.length - 1} more reminder${newlyDue.length > 2 ? "s" : ""} also due.` : ""}`,
+            text: `${t("Renewal reminder:")} "${first.title}" ${formatExpiryPhrase(first.daysLeft, t)}.${newlyDue.length > 1 ? ` ${newlyDue.length - 1} ${t(newlyDue.length > 2 ? "more reminders" : "more reminder")} ${t("also due.")}` : ""}`,
           });
         }
       }
@@ -3789,7 +3857,7 @@ export function MngWellDashboard() {
                       </div>
                     </Paper>
 
-                    <Paper
+                    {planId !== "premium" && <Paper
                       elevation={0}
                       sx={{
                         borderRadius: 3,
@@ -3816,7 +3884,7 @@ export function MngWellDashboard() {
                           "&:hover": { backgroundColor: "#2868F5" },
                         }}
                       >{t("See Plans")}</Button>
-                    </Paper>
+                    </Paper>}
                   </div>
                 </div>
               </div>
@@ -3867,7 +3935,7 @@ export function MngWellDashboard() {
                       <section className="space-y-4">
                         <div className="flex flex-wrap items-end justify-between gap-2">
                           <div><h2 className="text-lg font-bold text-[#071A42]">{t("Your folders")}</h2><p className="text-sm text-[#747B89]">{t("Open a folder to view and add its documents.")}</p></div>
-                          <p className="text-xs font-medium text-[#747B89]">{currentPlan.folderCountLimit == null ? `${folders.length} folders` : `${folders.length} of ${currentPlan.folderCountLimit} folders`}</p>
+                          <p className="text-xs font-medium text-[#747B89]">{currentPlan.folderCountLimit == null ? `${folders.length} ${t("folders")}` : `${folders.length} / ${currentPlan.folderCountLimit} ${t("folders")}`}</p>
                         </div>
                         <div className="flex flex-wrap items-start gap-4">
                           {folders.map((folder) => {
@@ -3881,17 +3949,17 @@ export function MngWellDashboard() {
                                   </span>
                                   <span className="min-w-0">
                                     <span className="flex flex-wrap items-center gap-1.5">
-                                      <span className="truncate font-bold text-[#071A42]">{folder.name}</span>
+                                      <span className="truncate font-bold text-[#071A42]">{t(folder.name)}</span>
                                       {isProtected && (
                                         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${isUnlocked ? "bg-emerald-50 text-emerald-700" : "bg-amber-100 text-amber-800"}`}>
                                           {isUnlocked ? <Unlock className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}
-                                          {isUnlocked ? "Unlocked" : "Protected"}
+                                          {isUnlocked ? t("Unlocked") : t("Protected")}
                                         </span>
                                       )}
                                     </span>
                                     <span className="mt-1 block text-xs text-[#747B89]">
-                                      {folder.scope === "family" ? "Family folder" : "Personal folder"}
-                                      {isProtected && !isUnlocked ? " · Password required" : ""}
+                                      {t(folder.scope === "family" ? "Family folder" : "Personal folder")}
+                                      {isProtected && !isUnlocked ? ` · ${t("Password required")}` : ""}
                                     </span>
                                   </span>
                                 </button>
@@ -3930,7 +3998,7 @@ export function MngWellDashboard() {
                         <h2 className="mb-4 text-sm font-bold text-[#071A42]">{t("Your document summary")}</h2>
                         <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${mismatches.length === 0 ? "xl:grid-cols-4" : ""}`}>
                           {[{ label: "Total documents", value: documents.length, icon: FileText }, { label: "Expired", value: activeDocs.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: activeDocs.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: archivedDocs.length, icon: RefreshCw }].map((stat) => <div key={stat.label} className="flex min-w-0 items-center justify-between gap-4 rounded-2xl border border-[#E7EAF0] bg-[#FBFCFE] px-4 py-3.5">
-                            <div className="min-w-0"><p className="truncate text-sm font-medium text-[#747B89]">{stat.label}</p><p className="mt-1 text-2xl font-bold leading-none text-[#071A42] tabular-nums">{stat.value}</p></div>
+                            <div className="min-w-0"><p className="truncate text-sm font-medium text-[#747B89]">{t(stat.label)}</p><p className="mt-1 text-2xl font-bold leading-none text-[#071A42] tabular-nums">{stat.value}</p></div>
                             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#1557E8]"><stat.icon className="h-5 w-5" /></span>
                           </div>)}
                         </div>
@@ -3962,14 +4030,21 @@ export function MngWellDashboard() {
                   ) : (
                     <>
                       {(() => { const folder = folders.find((item) => item.id === selectedFolderId); const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E7EAF0] bg-white p-4 sm:p-5">
-                        <div className="flex min-w-0 items-center gap-3"><Button variant="outlined" onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none", fontWeight: 600, borderRadius: 2, px: 1.75, py: 0.65, backgroundColor: "#EEF3FF", borderColor: "#D6E0F5", color: "#1557E8", "&:hover": { backgroundColor: "#1557E8", borderColor: "#1557E8", color: "#FFFFFF" } }}>{t("Folders")}</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name || t("Folder")}</h2>{folder?.isProtected && <Chip size="small" icon={<Lock className="h-3 w-3" />} label={t("Protected")} sx={{ height: 22, fontSize: "0.7rem", fontWeight: 600, backgroundColor: "#ECFDF3", color: "#027A48" }} />}</div><p className="text-xs text-[#747B89]">{folderDocs.length} {t("documents stored")}</p></div></div>
+                        <div className="flex min-w-0 items-center gap-3"><Button variant="outlined" onClick={() => setSelectedFolderId("all")} startIcon={<ArrowLeft className="h-4 w-4" />} sx={{ minWidth: "auto", textTransform: "none", fontWeight: 600, borderRadius: 2, px: 1.75, py: 0.65, backgroundColor: "#EEF3FF", borderColor: "#D6E0F5", color: "#1557E8", "&:hover": { backgroundColor: "#1557E8", borderColor: "#1557E8", color: "#FFFFFF" } }}>{t("Folders")}</Button><span className="h-8 border-l border-[#E7EAF0]" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold text-[#071A42]">{folder?.name ? t(folder.name) : t("Folder")}</h2>{folder?.isProtected && <Chip size="small" icon={<Lock className="h-3 w-3" />} label={t("Protected")} sx={{ height: 22, fontSize: "0.7rem", fontWeight: 600, backgroundColor: "#ECFDF3", color: "#027A48" }} />}</div><p className="text-xs text-[#747B89]">{folderDocs.length} {t("documents stored")}</p></div></div>
                         <div className="flex flex-wrap items-center gap-2">{folder?.isProtected ? <Button variant="outlined" color="warning" onClick={() => handleLockProtectedFolder(folder.id)} startIcon={<Lock className="h-4 w-4" />} sx={{ textTransform: "none" }}>{t("Lock folder")}</Button> : folder && <Button variant="outlined" onClick={() => handleToggleFolderProtection(folder, true)} startIcon={<Lock className="h-4 w-4" />} sx={{ textTransform: "none" }}>{t("Protect folder")}</Button>}<Button variant="outlined" onClick={() => openRenameFolder(folder)} startIcon={<Pencil className="h-4 w-4" />} sx={{ textTransform: "none" }}>{t("Rename")}</Button><Button variant="outlined" onClick={() => setDeleteFolderTarget(folder)} startIcon={<Trash2 className="h-4 w-4" />} sx={{ textTransform: "none" }}>{t("Remove folder")}</Button><Button variant="contained" onClick={() => handleOpenUploadInFolder(selectedFolderId)} startIcon={<Plus className="h-4 w-4" />} sx={{ backgroundColor: "#1557E8", textTransform: "none" }}>{t("Add document")}</Button></div>
                       </div>; })()}
                       {(() => { const folderDocs = documents.filter((doc) => doc.folderId === selectedFolderId); const active = folderDocs.filter((doc) => doc.status !== "archived"); const values = [{ label: "Files", value: folderDocs.length, icon: FileText }, { label: "Expired", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "expired").length, icon: AlertTriangle }, { label: "Expiring soon", value: active.filter((doc) => getExpiryGroup(doc.expiryDate) === "due-soon").length, icon: Clock }, { label: "Renewed", value: folderDocs.filter((doc) => doc.status === "archived").length, icon: RefreshCw }]; return <Paper elevation={0} sx={{ border: "1px solid #E7EAF0", borderRadius: 3, p: 2, backgroundColor: "#FFFFFF" }}><div className="grid grid-cols-2 divide-x divide-y divide-[#E7EAF0] sm:grid-cols-4 sm:divide-y-0">{values.map((item) => <div key={item.label} className="flex items-center justify-between gap-2 px-3 py-2"><div><p className="text-xs text-[#747B89]">{t(item.label)}</p><p className="mt-0.5 text-xl font-bold text-[#071A42]">{item.value}</p></div><item.icon className="h-5 w-5 text-[#1557E8]" /></div>)}</div></Paper>; })()}
                     </>
                   )}
                   {/* Documents List */}
-                  {selectedFolderId !== "all" && <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                  {(selectedFolderId !== "all" || searchQuery.trim()) && <>
+                    {selectedFolderId === "all" && searchQuery.trim() && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-lg font-bold text-[#071A42]">{t("Search results for")} “{searchQuery.trim()}”</h2>
+                        <Button size="small" variant="outlined" onClick={() => setSearchQuery("")} sx={{ textTransform: "none" }}>{t("Clear search")}</Button>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                     {filteredDocs.length === 0 ? (
                       <Paper
                         className="col-span-full"
@@ -4044,7 +4119,8 @@ export function MngWellDashboard() {
                         </div>
                       </Paper>
                     )}
-                  </div>}
+                  </div>
+                  </>}
                 </div>
               </div>
             )}
@@ -4076,11 +4152,25 @@ export function MngWellDashboard() {
                 allowed={currentPlan.relationshipGraphAllowed !== false}
                 onUpgrade={() => setActiveTab("plans")}
                 onBanner={setBanner}
-                onOpenDocument={(docId) => {
+                onOpenDocument={async (docId) => {
                   const found = documents.find((d) => String(d.id) === String(docId));
                   if (found) {
-                    setDetailDoc(found);
-                  } else {
+                    openDocumentDetails(found);
+                    return;
+                  }
+                  try {
+                    const result = await apiFetch(`/api/documents/${docId}`);
+                    const raw = result.document || result;
+                    const fetched = {
+                      ...raw,
+                      id: raw.id || String(raw._id || docId),
+                      folderId: String(raw.folderId || ""),
+                      extractedConfidence: raw.confirmed ? "Confirmed" : "Needs your check",
+                      uploadedAt: (raw.createdAt || raw.uploadedAt || "").slice(0, 10),
+                    };
+                    setDocuments((prev) => prev.some((d) => String(d.id) === String(fetched.id)) ? prev : [fetched, ...prev]);
+                    openDocumentDetails(fetched);
+                  } catch {
                     setActiveTab("documents");
                   }
                 }}
@@ -4444,24 +4534,47 @@ export function MngWellDashboard() {
                       onSubmit={handleAskAssistant}
                       className="flex flex-col gap-3 border-t border-[#E7EAF0] bg-[#FAFBFD] p-4 sm:flex-row sm:items-center sm:p-5"
                     >
-                      <TextField
-                        fullWidth
-                        size="medium"
-                        value={question}
-                        onChange={(e) => setQuestion(e.target.value)}
-                        placeholder={t("Ask about your documents, expiry dates, comparisons, or general guidance...")}
-                        sx={{
-                          "& .MuiOutlinedInput-root": {
-                            minHeight: 50,
-                            borderRadius: 2.5,
-                            backgroundColor: "#FFFFFF",
-                            fontSize: "0.9rem",
-                            "& fieldset": { borderColor: "#DCE2EC" },
-                            "&:hover fieldset": { borderColor: "#A7B5CC" },
-                            "&.Mui-focused fieldset": { borderColor: "#1557E8", borderWidth: 1.5 },
-                          },
-                        }}
-                      />
+                      <div className="flex min-w-0 w-full flex-1 items-center gap-2">
+                        <TextField
+                          fullWidth
+                          size="medium"
+                          value={question}
+                          onChange={(e) => setQuestion(e.target.value)}
+                          placeholder={t("Ask about your documents, expiry dates, comparisons, or general guidance...")}
+                          slotProps={{ htmlInput: { "aria-label": t("Ask the AI assistant a question") } }}
+                          sx={{
+                            minWidth: 0,
+                            "& .MuiOutlinedInput-root": {
+                              minHeight: 50,
+                              borderRadius: 2.5,
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "0.9rem",
+                              "& fieldset": { borderColor: "#DCE2EC" },
+                              "&:hover fieldset": { borderColor: "#A7B5CC" },
+                              "&.Mui-focused fieldset": { borderColor: "#1557E8", borderWidth: 1.5 },
+                            },
+                          }}
+                        />
+                        {speechSupported && <IconButton
+                          type="button"
+                          onClick={toggleVoiceInput}
+                          disabled={aiLoading}
+                          aria-label={t(voiceListening ? "Stop voice input" : "Start voice input")}
+                          aria-pressed={voiceListening}
+                          title={t(voiceListening ? "Stop voice input" : "Start voice input")}
+                          sx={{
+                            width: 50,
+                            height: 50,
+                            flexShrink: 0,
+                            border: "1px solid",
+                            borderColor: voiceListening ? "#D92D20" : "#DCE2EC",
+                            color: voiceListening ? "#B42318" : "#1557E8",
+                            backgroundColor: voiceListening ? "#FEF3F2" : "#FFFFFF",
+                            "&:hover": { backgroundColor: voiceListening ? "#FEE4E2" : "#EEF3FF" },
+                            "&:focus-visible": { outline: "3px solid #8FB0FF", outlineOffset: 2 },
+                          }}
+                        >{voiceListening ? <Square className="h-4 w-4 fill-current" /> : <Mic className="h-5 w-5" />}</IconButton>}
+                      </div>
                       <Button
                         type="submit"
                         variant="contained"
@@ -4479,6 +4592,12 @@ export function MngWellDashboard() {
                         }}
                       >{t("Ask")}</Button>
                     </form>
+                    {voiceMessage && <p
+                      role={voiceMessage.type === "error" ? "alert" : "status"}
+                      aria-live={voiceMessage.type === "error" ? "assertive" : "polite"}
+                      aria-atomic="true"
+                      className={`border-t px-4 py-2 text-sm sm:px-5 ${voiceMessage.type === "error" ? "border-[#FEE4E2] bg-[#FEF3F2] text-[#B42318]" : voiceMessage.type === "listening" ? "border-[#D6E0F5] bg-[#F5F8FF] text-[#1557E8]" : "border-[#D1E9D6] bg-[#F1F8F2] text-[#216E39]"}`}
+                    >{voiceMessage.text}</p>}
                   </div>
                 </Paper>
               </div>
@@ -4505,22 +4624,22 @@ export function MngWellDashboard() {
                 {familyInvitations.length > 0 && (
                   <section aria-labelledby="family-invitations-title" className="space-y-3">
                     <div className="flex items-center justify-between gap-3">
-                      <h2 id="family-invitations-title" className="text-lg font-bold text-[#071A42]">Family Group invitations</h2>
-                      <span className="rounded-full bg-[#EEF3FF] px-3 py-1 text-xs font-bold text-[#1557E8]">{familyInvitations.length} pending</span>
+                      <h2 id="family-invitations-title" className="text-lg font-bold text-[#071A42]">{t("Family Group invitations")}</h2>
+                      <span className="rounded-full bg-[#EEF3FF] px-3 py-1 text-xs font-bold text-[#1557E8]">{familyInvitations.length} {t("pending")}</span>
                     </div>
                     {familyInvitations.map((invitation) => (
                       <article key={invitation.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#C9D8FB] bg-[#F5F8FF] p-4 sm:p-5">
                         <div className="flex min-w-0 items-start gap-3">
                           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#E7EEFF] text-[#1557E8]"><Users className="h-5 w-5" /></span>
                           <div className="min-w-0">
-                            <h3 className="font-bold text-[#071A42]">Join {invitation.groupName}</h3>
-                            <p className="mt-1 text-sm text-[#536078]">{invitation.inviterName} invited you to this Family Group.</p>
-                            <p className="mt-1 text-xs text-[#536078]">You will only see folders and papers the owner shares with you.</p>
+                            <h3 className="font-bold text-[#071A42]">{t("Join")} {invitation.groupName}</h3>
+                            <p className="mt-1 text-sm text-[#536078]">{invitation.inviterName} {t("invited you to this Family Group.")}</p>
+                            <p className="mt-1 text-xs text-[#536078]">{t("You will only see folders and papers the owner shares with you.")}</p>
                           </div>
                         </div>
                         <div className="flex gap-2">
-                          <Button size="small" variant="outlined" onClick={() => respondToFamilyInvitation(invitation.id, false)} sx={{ borderColor: "#D6E0F5", color: "#536078", textTransform: "none", fontWeight: 700 }}>Decline</Button>
-                          <Button size="small" variant="contained" onClick={() => respondToFamilyInvitation(invitation.id, true)} sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 700, "&:hover": { backgroundColor: "#0D43BD" } }}>Accept</Button>
+                          <Button size="small" variant="outlined" onClick={() => respondToFamilyInvitation(invitation.id, false)} sx={{ borderColor: "#D6E0F5", color: "#536078", textTransform: "none", fontWeight: 700 }}>{t("Decline")}</Button>
+                          <Button size="small" variant="contained" onClick={() => respondToFamilyInvitation(invitation.id, true)} sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 700, "&:hover": { backgroundColor: "#0D43BD" } }}>{t("Accept")}</Button>
                         </div>
                       </article>
                     ))}
@@ -4540,7 +4659,7 @@ export function MngWellDashboard() {
                           <div className="min-w-0">
                             <h3 className="truncate font-bold text-[#071A42]">{reminder.title}</h3>
                             <p className="mt-1 text-sm font-semibold text-[#8F1D18]">
-                              {reminder.daysLeft === 0 ? "Expires today" : `Expires in ${reminder.daysLeft} day${reminder.daysLeft === 1 ? "" : "s"}`}{t("·")}{reminder.expiryDate}
+                              {formatExpiryPhrase(reminder.daysLeft, t)}{t("·")}{reminder.expiryDate}
                             </p>
                             <p className="mt-1 text-xs text-[#536078]">{t("Your")} {reminder.scheduledDay} {t("-day website reminder is due.")}</p>
                           </div>
@@ -4626,7 +4745,7 @@ export function MngWellDashboard() {
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-[#071A42]">{reminder.title}</p>
                             <p className="mt-1 text-xs font-medium text-[#8F1D18]">
-                              {reminder.daysLeft === 0 ? "Expires today" : `Expires in ${reminder.daysLeft} day${reminder.daysLeft === 1 ? "" : "s"}`}{t("·")}{reminder.expiryDate}
+                              {formatExpiryPhrase(reminder.daysLeft, t)}{t("·")}{reminder.expiryDate}
                             </p>
                           </div>
                           <Button size="small" variant="outlined" onClick={() => jumpToDocument(reminder.id)} sx={{ borderColor: "#E4A29D", color: "#8F1D18", textTransform: "none", fontWeight: 700, whiteSpace: "nowrap", "&:hover": { borderColor: "#B42318", backgroundColor: "#FFF1F0" } }}>{t("View paper")}</Button>

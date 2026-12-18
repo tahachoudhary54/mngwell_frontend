@@ -41,9 +41,9 @@ describe('plan configuration', () => {
 
 describe('renewal guides and sample data', () => {
   test('India renewal guides have all required fields and official links', () => {
-    assert.equal(INDIA_RENEWAL_GUIDES.length, 4);
+    assert.equal(INDIA_RENEWAL_GUIDES.length, 5);
     const ids = INDIA_RENEWAL_GUIDES.map((g) => g.id).sort();
-    assert.deepEqual(ids, ['aadhaar-update', 'driving-licence', 'passport', 'vehicle-insurance']);
+    assert.deepEqual(ids, ['aadhaar-update', 'driving-licence', 'passport', 'puc-renewal', 'vehicle-insurance']);
     for (const guide of INDIA_RENEWAL_GUIDES) {
       assert.ok(guide.title);
       assert.ok(guide.authority);
