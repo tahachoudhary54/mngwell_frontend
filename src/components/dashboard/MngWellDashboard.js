@@ -113,6 +113,7 @@ import {
 import { SecuritySettingsPanel } from "@/components/dashboard/SecuritySettingsPanel";
 import { MarkdownMessage } from "@/components/dashboard/MarkdownMessage";
 import WarrantyClaimAssistantModal from "@/components/dashboard/WarrantyClaimAssistantModal";
+import FamilyGroupPanel from "@/components/dashboard/FamilyGroupPanel";
 
 function isWarrantyEligibleDoc(doc) {
   if (!doc) return false;
@@ -142,6 +143,11 @@ const PAGE_INFO = {
       "Click any paper to view or edit details",
       "Review any mismatched details flagged by MngWell",
     ],
+  },
+  family: {
+    title: "Family Group",
+    summary: "Share selected folders and papers with accepted family members while keeping personal documents private.",
+    tips: ["Invite verified MngWell accounts", "Choose which members can access each shared item", "Review shared expiry dates"],
   },
   graph: {
     title: "Record Graph",
@@ -216,6 +222,7 @@ const NAV_ITEMS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
   { id: "documents", label: "Documents & Folders", icon: FolderOpen },
   { id: "consistency", label: "Consistency", icon: ShieldAlert },
+  { id: "family", label: "Family Group", icon: Users },
   { id: "graph", label: "Record Graph", icon: GitFork },
   { id: "assistant", label: "MngWell AI", icon: Sparkles },
   { id: "reminders", label: "Expiry & Reminders", icon: BellRing },
@@ -589,10 +596,13 @@ export function MngWellDashboard() {
   const [planLoading, setPlanLoading] = useState(false);
   const [planNotice, setPlanNotice] = useState(null);
   const [websiteReminders, setWebsiteReminders] = useState([]);
+  const [familyInvitations, setFamilyInvitations] = useState([]);
   const [renewalToast, setRenewalToast] = useState("");
   const [invoiceToast, setInvoiceToast] = useState("");
   const websiteReminderIdsRef = useRef(null);
+  const familyInvitationIdsRef = useRef(null);
   const invoiceIdsRef = useRef(null);
+  const notificationCount = websiteReminders.length + familyInvitations.length;
 
   const dashboardModalOpen = Boolean(
     uploadOpen || newFolderOpen || chatHistoryOpen || clearChatHistoryOpen ||
@@ -752,8 +762,14 @@ export function MngWellDashboard() {
         if (guidesRes.guides?.length) setRenewalGuides(guidesRes.guides);
         setPlatformAnnouncements(announcementsRes.announcements || []);
         const dueWebsiteReminders = announcementsRes.expiryReminders || [];
+        const invitations = announcementsRes.familyInvitations || [];
         setWebsiteReminders(dueWebsiteReminders);
+        setFamilyInvitations(invitations);
         websiteReminderIdsRef.current = new Set(dueWebsiteReminders.map((reminder) => reminder.id));
+        familyInvitationIdsRef.current = new Set(invitations.map((invitation) => invitation.id));
+        if (invitations.length && !dueWebsiteReminders.length) {
+          setBanner({ type: "info", text: `Family Group invitation from ${invitations[0].inviterName} to join ${invitations[0].groupName}. Open Notifications to respond.` });
+        }
         if (dueWebsiteReminders.length) {
           const firstReminder = dueWebsiteReminders[0];
           setRenewalToast(`${firstReminder.title} expires ${firstReminder.daysLeft === 0 ? "today" : `in ${firstReminder.daysLeft} day${firstReminder.daysLeft === 1 ? "" : "s"}`}.`);
@@ -2136,6 +2152,7 @@ export function MngWellDashboard() {
         apiFetch("/api/plans/invoices"),
       ]);
       const reminders = response.expiryReminders || [];
+      const invitations = response.familyInvitations || [];
       const previousIds = websiteReminderIdsRef.current;
       if (previousIds) {
         const newlyDue = reminders.filter((reminder) => !previousIds.has(reminder.id));
@@ -2150,6 +2167,16 @@ export function MngWellDashboard() {
       }
       websiteReminderIdsRef.current = new Set(reminders.map((reminder) => reminder.id));
       setWebsiteReminders(reminders);
+      const previousInvitationIds = familyInvitationIdsRef.current;
+      if (previousInvitationIds) {
+        const newlyInvited = invitations.filter((invitation) => !previousInvitationIds.has(invitation.id));
+        if (newlyInvited.length) {
+          const first = newlyInvited[0];
+          setBanner({ type: "info", text: `Family Group invitation from ${first.inviterName} to join ${first.groupName}. Open Notifications to respond.` });
+        }
+      }
+      familyInvitationIdsRef.current = new Set(invitations.map((invitation) => invitation.id));
+      setFamilyInvitations(invitations);
 
       const latestInvoices = invoiceResponse.invoices || [];
       const currentInvoiceIds = invoiceIdsRef.current;
@@ -2170,6 +2197,19 @@ export function MngWellDashboard() {
     } catch {
       // Keep the current page usable if notification refresh is temporarily unavailable.
       return [];
+    }
+  };
+
+  const respondToFamilyInvitation = async (groupId, accepted) => {
+    try {
+      await apiFetch(`/api/family/invitations/${groupId}/respond`, {
+        method: "POST",
+        body: JSON.stringify({ accepted }),
+      });
+      setBanner({ type: "success", text: accepted ? "You joined the Family Group." : "Family Group invitation declined." });
+      await refreshWebsiteReminders();
+    } catch (err) {
+      setBanner({ type: "error", text: err?.message || "Could not respond to the Family Group invitation." });
     }
   };
 
@@ -2721,9 +2761,9 @@ export function MngWellDashboard() {
                   strokeWidth={1.85}
                 />
                 <span className="relative z-10 flex-1">{t(item.label)}</span>
-                {item.id === "notifications" && websiteReminders.length > 0 && (
+                {item.id === "notifications" && notificationCount > 0 && (
                   <span className="relative z-10 min-w-5 rounded-full bg-[#FDE8E7] px-1.5 py-0.5 text-center text-[10px] font-bold text-[#B42318]">
-                    {websiteReminders.length}
+                    {notificationCount}
                   </span>
                 )}
               </button>
@@ -2796,10 +2836,10 @@ export function MngWellDashboard() {
         </Drawer>
 
         {/* Main Workspace */}
-        <div ref={dashboardScrollRef} className={`flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px] ${dashboardModalOpen ? "pointer-events-none" : ""}`}>
+        <div ref={dashboardScrollRef} data-dashboard-scroll-container className={`flex min-w-0 flex-1 flex-col bg-[#F8F9FC] lg:h-dvh lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto lg:rounded-l-[28px] ${dashboardModalOpen ? "pointer-events-none" : ""}`}>
           {/* Top Bar */}
-          <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#E7EAF0] bg-white/95 px-4 py-3.5 shadow-[0_2px_12px_rgba(7,26,66,0.035)] backdrop-blur sm:px-6 lg:rounded-tl-[28px] lg:px-8">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:gap-3">
+          <header data-dashboard-toolbar className="sticky top-0 z-20 flex flex-col items-stretch gap-2 border-b border-[#E7EAF0] bg-white/95 px-3 py-3.5 shadow-[0_2px_12px_rgba(7,26,66,0.035)] backdrop-blur sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-6 lg:rounded-tl-[28px] lg:px-8">
+            <div className="flex w-full min-w-0 flex-nowrap items-center justify-start gap-2 sm:w-auto sm:flex-1 sm:flex-wrap sm:justify-start sm:gap-3">
               <IconButton
                 onClick={openMobileMenu}
                 aria-label={t("Open menu")}
@@ -2809,7 +2849,7 @@ export function MngWellDashboard() {
               </IconButton>
 
               <div
-                className="relative min-w-[160px] w-full max-w-md flex-1"
+                className="relative min-w-0 w-full max-w-md flex-1 sm:min-w-[160px]"
                 onBlur={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget)) {
                     setSearchFocused(false);
@@ -3099,15 +3139,15 @@ export function MngWellDashboard() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="grid w-full grid-cols-2 items-center gap-2 min-[640px]:flex min-[640px]:w-auto min-[640px]:justify-end min-[640px]:gap-2.5">
               <Tooltip title={t("How this page works")} arrow>
                 <Button
                   size="small"
                   aria-label={t("About this page")}
                   onClick={(event) => setPageInfoAnchor(event.currentTarget)}
                   sx={{
-                    minWidth: { xs: 38, sm: "auto" },
-                    width: { xs: 38, sm: "auto" },
+                    minWidth: { xs: "100%", sm: "auto" },
+                    width: { xs: "100%", sm: "auto" },
                     height: 38,
                     px: { xs: 0, sm: 1.5 },
                     gap: 0.75,
@@ -3286,6 +3326,7 @@ export function MngWellDashboard() {
                   fontWeight: 600,
                   px: 1.5,
                   height: 38,
+                  whiteSpace: "nowrap",
                   "&&:hover, &&:focus-visible": {
                     borderColor: "#9BB7F5",
                     backgroundColor: "#EEF3FF",
@@ -3306,13 +3347,13 @@ export function MngWellDashboard() {
                 }}
               >
                 <span className="tabular-nums">
-                  {websiteReminders.length} {t("Alerts")}</span>
+                  {notificationCount} {t("Alerts")}</span>
               </Button>
 
               <label className="flex h-10 items-center gap-2 rounded-xl border border-[#DCE4F2] bg-[#F8FAFE] px-3 text-sm font-semibold text-[#071A42] shadow-sm transition-colors hover:border-[#9BB7F5] focus-within:border-[#1557E8] focus-within:ring-2 focus-within:ring-[#1557E8]/15">
                 <Languages className="h-4 w-4 shrink-0 text-[#1557E8]" aria-hidden="true" />
                 <span className="sr-only">{t("Choose language")}</span>
-                <select aria-label={t("Choose language")} value={language} onChange={handleLanguageChange} className="max-w-[130px] cursor-pointer bg-transparent py-1 outline-none">
+                <select aria-label={t("Choose language")} value={language} onChange={handleLanguageChange} className="max-w-[80px] cursor-pointer bg-transparent py-1 outline-none min-[640px]:max-w-[130px]">
                   <option value="en">{t("English")}</option>
                   <option value="hi">{t("Hindi")}</option>
                   <option value="mr">{t("Marathi")}</option>
@@ -3322,6 +3363,7 @@ export function MngWellDashboard() {
                 variant="contained"
                 size="small"
                 disableElevation
+                aria-label={t("Upload Paper")}
                 onClick={handleOpenUpload}
                 startIcon={<Plus className="h-4 w-4" />}
                 sx={{
@@ -3332,10 +3374,13 @@ export function MngWellDashboard() {
                   fontWeight: 600,
                   px: 2,
                   height: 38,
+                  minWidth: 0,
+                  whiteSpace: "nowrap",
                   "&:hover": { backgroundColor: "#071A42" },
                 }}
               >
-                {t("Upload Paper")}
+                <span className="hidden min-[640px]:inline">{t("Upload Paper")}</span>
+                <span className="min-[640px]:hidden">{t("Upload")}</span>
               </Button>}
             </div>
           </header>
@@ -4042,6 +4087,16 @@ export function MngWellDashboard() {
               />
             )}
 
+            {activeTab === "family" && (
+              <FamilyGroupPanel
+                documents={activeDocs}
+                folders={folders}
+                currentUser={authUser}
+                onRefreshDocuments={refreshFoldersAndDocs}
+                onUpgrade={() => setActiveTab("plans")}
+              />
+            )}
+
             {/* ============================================================ */}
             {/* TAB 3: SMART HELPER (EXPLAINS AI + SOURCE LINKS)             */}
             {/* ============================================================ */}
@@ -4447,6 +4502,31 @@ export function MngWellDashboard() {
                   </Button>
                 </div>
 
+                {familyInvitations.length > 0 && (
+                  <section aria-labelledby="family-invitations-title" className="space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 id="family-invitations-title" className="text-lg font-bold text-[#071A42]">Family Group invitations</h2>
+                      <span className="rounded-full bg-[#EEF3FF] px-3 py-1 text-xs font-bold text-[#1557E8]">{familyInvitations.length} pending</span>
+                    </div>
+                    {familyInvitations.map((invitation) => (
+                      <article key={invitation.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#C9D8FB] bg-[#F5F8FF] p-4 sm:p-5">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#E7EEFF] text-[#1557E8]"><Users className="h-5 w-5" /></span>
+                          <div className="min-w-0">
+                            <h3 className="font-bold text-[#071A42]">Join {invitation.groupName}</h3>
+                            <p className="mt-1 text-sm text-[#536078]">{invitation.inviterName} invited you to this Family Group.</p>
+                            <p className="mt-1 text-xs text-[#536078]">You will only see folders and papers the owner shares with you.</p>
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button size="small" variant="outlined" onClick={() => respondToFamilyInvitation(invitation.id, false)} sx={{ borderColor: "#D6E0F5", color: "#536078", textTransform: "none", fontWeight: 700 }}>Decline</Button>
+                          <Button size="small" variant="contained" onClick={() => respondToFamilyInvitation(invitation.id, true)} sx={{ backgroundColor: "#1557E8", textTransform: "none", fontWeight: 700, "&:hover": { backgroundColor: "#0D43BD" } }}>Accept</Button>
+                        </div>
+                      </article>
+                    ))}
+                  </section>
+                )}
+
                 {websiteReminders.length > 0 && (
                   <section aria-labelledby="notification-renewals" className="space-y-3">
                     <div className="flex items-center justify-between gap-3">
@@ -4489,7 +4569,7 @@ export function MngWellDashboard() {
                   </section>
                 )}
 
-                {websiteReminders.length === 0 && platformAnnouncements.length === 0 && (
+                {familyInvitations.length === 0 && websiteReminders.length === 0 && platformAnnouncements.length === 0 && (
                   <Paper elevation={0} sx={{ border: "1px solid #DCE6FA", borderRadius: 4, backgroundColor: "#FFFFFF", p: { xs: 4, sm: 7 }, textAlign: "center" }}>
                     <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#EEF3FF] text-[#1557E8]"><Bell className="h-7 w-7" /></span>
                     <h2 className="mt-4 text-lg font-bold text-[#071A42]">{t("You’re all caught up")}</h2>

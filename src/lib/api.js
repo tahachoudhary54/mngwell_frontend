@@ -118,10 +118,12 @@ export async function apiFetch(path, options = {}) {
     ...(options.headers || {}),
   };
 
+  const method = String(options.method || "GET").toUpperCase();
   let res;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...options,
+      ...(options.cache !== undefined ? {} : method === "GET" ? { cache: "no-store" } : {}),
       headers,
     });
   } catch (networkErr) {

@@ -541,7 +541,8 @@ export function DocumentRelationshipGraph({
                         <MenuItem value="">{t("Select document…")}</MenuItem>
                         {linkableTargets.map((t) => (
                           <MenuItem key={t.id} value={t.id}>
-                            {t.title}{t("(")}{t.docType}{t(")")}</MenuItem>
+                            {t.title}{t.docType ? ` (${t.docType})` : ""}
+                          </MenuItem>
                         ))}
                       </TextField>
                       <Button
